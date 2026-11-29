@@ -383,7 +383,6 @@ async function loadCustomers(page) {
     const tbody = customerEl("customersTableBody");
     const params = new URLSearchParams({
         search: customerEl("customerSearch").value.trim(),
-        payterm: customerEl("customerPayterm").value,
         status: customerEl("customerStatus").value,
         page
     });
@@ -485,8 +484,7 @@ customerEl("customerSearch").addEventListener("input", () => {
     clearTimeout(customerTimer);
     customerTimer = setTimeout(() => loadCustomers(1), 300);
 });
-["customerPayterm", "customerStatus"].forEach(id =>
-    customerEl(id).addEventListener("change", () => loadCustomers(1)));
+customerEl("customerStatus").addEventListener("change", () => loadCustomers(1));
 customerEl("customerPrev").addEventListener("click", () => loadCustomers(customerPage - 1));
 customerEl("customerNext").addEventListener("click", () => loadCustomers(customerPage + 1));
 
