@@ -816,6 +816,9 @@ app.post("/api/admin/users", requireAuth, requirePasswordSet, requireAdmin, asyn
  
     res.status(201).json({ message: "User created with " + status + " status." });
 });
+//Implement customer list API with search, payterm filter, status filter, and page. 
+// Only users with module 1 access can view customers. 
+// Admins can see all customers, while regular users only see active ones.
 app.get("/api/customer", requireAuth, requirePasswordSet, requireModule(1), async (req, res) => {
     // Quotes, backslashes and wildcards are removed so input can't alter the filter
     const search = String(req.query.search || "").replace(/["\\%*]/g, "").trim().slice(0, 100);
@@ -846,8 +849,69 @@ app.get("/api/customer", requireAuth, requirePasswordSet, requireModule(1), asyn
     }
     res.json({ rows: data, total: count, page, pageSize });
 });
+//Implement product list API with search, status filter, and page. Only users with module 2 access can view products. 
+// Admins can see all products, while regular users only see active ones. 
+// The latest price for each product is included in the response.
+app.get("/api/product", requireAuth, requirePasswordSet, requireModule(2), async (req, res) => {
+    const asOfDate = new Date().toISOString().slice(0, 10);
+    const search = String(req.query.search || "").replace(/["\\%*]/g, "").trim().slice(0, 100);
+    const status = String(req.query.status || "active");
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const pageSize = 20;
+    const isAdmin = ["admin", "superadmin"].includes(req.profile.role);
+
+    let query = admin.from("product")
+        .select("prodcode, description, unit, is_deleted, stamp", { count: "exact" });
+    if (!isAdmin || status === "active") query = query.eq("is_deleted", false);
+    else if (status === "inactive") query = query.eq("is_deleted", true);
+    if (search) {
+        query = query.or(["prodcode", "description"]
+            .map(column => `${column}.ilike."%${search}%"`).join(","));
+    }
+
+    const from = (page - 1) * pageSize;
+    const [productsResult, productCountResult] = await Promise.all([
+        query.order("prodcode").range(from, from + pageSize - 1),
+        admin.from("product").select("prodcode", { count: "exact", head: true })
+    ]);
+    const { data: products, count, error: productError } = productsResult;
+    if (productError) {
+        console.error("Product list error:", productError);
+        return res.status(500).json({ error: "Unable to load products." });
+    }
+    if (productCountResult.error) {
+        console.error("Product count error:", productCountResult.error);
+        return res.status(500).json({ error: "Unable to load products." });
+    }
+    if (!products.length) return res.json({ rows: [], total: count, productCount: productCountResult.count, page, pageSize });
+
+    const { data: prices, error: priceError } = await admin.from("pricehist")
+        .select("prodcode, effdate, unitprice")
+        .in("prodcode", products.map(product => product.prodcode))
+        .eq("is_deleted", false)
+        .lte("effdate", asOfDate)
+        .order("effdate", { ascending: false });
+    if (priceError) {
+        console.error("Product price list error:", priceError);
+        return res.status(500).json({ error: "Unable to load products." });
+    }
+
+    const latestPriceByProduct = new Map();
+    for (const price of prices || []) {
+        if (!latestPriceByProduct.has(price.prodcode)) {
+            latestPriceByProduct.set(price.prodcode, price.unitprice);
+        }
+    }
+
+    const rows = products.map(product => ({
+        ...product,
+        price: latestPriceByProduct.get(product.prodcode) ?? null
+    }));
+    res.json({ rows, total: count, productCount: productCountResult.count, page, pageSize });
+});
 const text = v => (typeof v === "string" ? v.trim() : "");
 
+// Add a new customer. Validates that all fields are filled and that the customer number is unique. Only users with the "customer_add" right can add customers.
 app.post("/api/customer", requireAuth, requirePasswordSet, requireRight(1, "customer_add"), async (req, res) => {
     const row = {
         custno: text(req.body.custno), custname: text(req.body.custname),

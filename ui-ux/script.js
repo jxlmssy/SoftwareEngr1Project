@@ -289,6 +289,7 @@ function canRestoreCustomers() {
 
 function updateCustomerActionVisibility() {
     customerEl("addCustomerBtn").classList.toggle("hidden", !canUseCustomerRight("customer_add"));
+    customerEl("addFirstCustomerBtn").classList.toggle("hidden", !canUseCustomerRight("customer_add"));
     const canSeeActions = canUseCustomerRight("customer_edit") ||
         canUseCustomerRight("customer_delete") || canRestoreCustomers();
     customerEl("customerActionHeader").classList.toggle("hidden", !canSeeActions);
@@ -383,12 +384,14 @@ function updateCustomerActionVisibility() {
         document.querySelectorAll("[data-dashboard-page]").forEach(b =>
             b.classList.toggle("active", b.dataset.dashboardPage === page));
         if (page === "users" && !usersLoaded) loadUsers();
-        if (TABLE_PAGES[page] && !tablePagesLoaded[page]) loadTablePage(page);
+        if (page === "products") loadProducts(1);
+        else if (TABLE_PAGES[page] && !tablePagesLoaded[page]) loadTablePage(page);
 
         if (page === "customers") loadCustomers(1);
     }
 
     let customerPage = 1, customerTimer, customerRequest = 0, editingCustno = null;
+    let productPage = 1, productTimer, productRequest = 0;
 const customerHeaders = () => ({
     "Content-Type": "application/json",
     Authorization: "Bearer " + sessionStorage.getItem("access_token")
@@ -402,6 +405,7 @@ async function loadCustomers(page) {
         status: customerEl("customerStatus").value,
         page
     });
+    setCustomerEmptyState(false);
     setTableState(tbody, "Loading...", 7);
     try {
         const res = await fetch(API + "/customer?" + params, { headers: customerHeaders() });
@@ -416,6 +420,11 @@ async function loadCustomers(page) {
         customerEl("customerNext").disabled = data.page >= pages;
         if (!data.rows.length) {
             if (page > pages && data.total > 0) return loadCustomers(pages);
+            if (!params.get("search") && data.total === 0) {
+                setCustomerEmptyState(true);
+                tbody.replaceChildren();
+                return;
+            }
             return setTableState(tbody, "No records found.", 7);
         }
 
@@ -451,6 +460,12 @@ async function loadCustomers(page) {
         console.error("Load customers error:", err);
         setTableState(tbody, "Unable to connect to the server.", 7);
     }
+}
+
+function setCustomerEmptyState(isEmpty) {
+    customerEl("customerEmptyState").classList.toggle("hidden", !isEmpty);
+    customerEl("customersTableBody").closest("table").classList.toggle("hidden", isEmpty);
+    customerEl("customerListToolbar").classList.toggle("hidden", isEmpty);
 }
 
 function createCustomerActionButton(label, variant, action, onClick) {
@@ -563,6 +578,7 @@ customerEl("customerForm").addEventListener("submit", async e => {
 });
 
 customerEl("addCustomerBtn").addEventListener("click", () => openCustomerModal());
+customerEl("addFirstCustomerBtn").addEventListener("click", () => openCustomerModal());
 customerEl("closeCustomerBtn").addEventListener("click", () => customerEl("customerModal").classList.add("hidden"));
 customerEl("customerSearch").addEventListener("input", () => {
     clearTimeout(customerTimer);
@@ -577,6 +593,79 @@ customerEl("closeCustomerActionBtn").addEventListener("click", closeCustomerActi
 customerEl("customerActionModal").addEventListener("click", event => {
     if (event.target === customerEl("customerActionModal")) closeCustomerActionModal();
 });
+
+async function loadProducts(page) {
+    const requestNo = ++productRequest;
+    const tbody = document.getElementById("productsTableBody");
+    const params = new URLSearchParams({
+        search: document.getElementById("productSearch").value.trim(),
+        status: document.getElementById("productStatus").value,
+        page
+    });
+    setProductEmptyState(false);
+    setTableState(tbody, "Loading...", 6);
+    try {
+        const response = await fetch(API + "/product?" + params, {
+            headers: { Authorization: "Bearer " + sessionStorage.getItem("access_token") }
+        });
+        const data = await response.json();
+        if (requestNo !== productRequest) return;
+        if (!response.ok) {
+            setTableState(tbody, data.error || "Unable to load products.", 6);
+            return;
+        }
+
+        productPage = data.page;
+        const pages = Math.max(Math.ceil(data.total / data.pageSize), 1);
+        document.getElementById("productPageInfo").textContent = `Page ${data.page} of ${pages}`;
+        document.getElementById("productPrev").disabled = data.page <= 1;
+        document.getElementById("productNext").disabled = data.page >= pages;
+        if (!data.rows.length) {
+            if (page > pages && data.total > 0) return loadProducts(pages);
+            if (!params.get("search") && data.productCount === 0) {
+                tbody.replaceChildren();
+                setProductEmptyState(true);
+                return;
+            }
+            setTableState(tbody, "No records found.", 6);
+            return;
+        }
+
+        tbody.replaceChildren(...data.rows.map(product => {
+            const row = document.createElement("tr");
+            row.append(
+                createUserCell(product.prodcode),
+                createUserCell(product.description),
+                createUserCell(product.unit),
+                createUserCell(product.price == null ? "" : doll(product.price)),
+                statusCell(product.is_deleted ? "inactive" : "active"),
+                createUserCell(fmtStamp(product.stamp))
+            );
+            return row;
+        }));
+    } catch (error) {
+        if (requestNo !== productRequest) return;
+        console.error("Load products error:", error);
+        setTableState(tbody, "Unable to connect to the server.", 6);
+    }
+}
+
+function setProductEmptyState(isEmpty) {
+    document.getElementById("productsEmptyState").classList.toggle("hidden", !isEmpty);
+    document.getElementById("productsTableBody").closest("table").classList.toggle("hidden", isEmpty);
+    document.getElementById("productListToolbar").classList.toggle("hidden", isEmpty);
+}
+
+document.getElementById("productSearch").addEventListener("input", () => {
+    clearTimeout(productTimer);
+    productTimer = setTimeout(() => loadProducts(1), 300);
+});
+document.getElementById("productStatus").addEventListener("change", () => {
+    clearTimeout(productTimer);
+    loadProducts(1);
+});
+document.getElementById("productPrev").addEventListener("click", () => loadProducts(productPage - 1));
+document.getElementById("productNext").addEventListener("click", () => loadProducts(productPage + 1));
 
     // USER MANAGEMENT: small UI helpers
 
@@ -638,16 +727,7 @@ customerEl("customerActionModal").addEventListener("click", event => {
                 
             ]
         },
-        products: {
-            endpoint: "/product",
-            body: "productsTableBody",
-            cols: [
-                "prodcode", "description", "unit", ["price", doll],
-                p => statusCell(p.is_deleted ? "inactive" : "active"),
-                "stamp"
-            ]
-        },
-         sales: {
+        sales: {
             endpoint: "/sales",
             body: "salesTableBody",
             cols: [
@@ -689,6 +769,7 @@ customerEl("customerActionModal").addEventListener("click", event => {
     async function loadTablePage(page) {
         const cfg = TABLE_PAGES[page];
         const tbody = document.getElementById(cfg.body);
+        setPageEmptyState(page, false);
         setTableState(tbody, "Loading...", cfg.cols.length);
         try {
             const res = await fetch(API + cfg.endpoint, {
@@ -702,6 +783,11 @@ customerEl("customerActionModal").addEventListener("click", event => {
             }
             tablePagesLoaded[page] = true;
             if (!data.rows || !data.rows.length) {
+                if (cfg.emptyState) {
+                    tbody.replaceChildren();
+                    setPageEmptyState(page, true);
+                    return;
+                }
                 setTableState(tbody, "No records found.", cfg.cols.length);
                 return;
             }
@@ -720,6 +806,13 @@ customerEl("customerActionModal").addEventListener("click", event => {
             tablePagesLoaded[page] = false;
             setTableState(tbody, "Unable to connect to the server.", cfg.cols.length);
         }
+    }
+
+    function setPageEmptyState(page, isEmpty) {
+        const cfg = TABLE_PAGES[page];
+        if (!cfg.emptyState) return;
+        document.getElementById(cfg.emptyState).classList.toggle("hidden", !isEmpty);
+        document.getElementById(cfg.body).closest("table").classList.toggle("hidden", isEmpty);
     }
 
   

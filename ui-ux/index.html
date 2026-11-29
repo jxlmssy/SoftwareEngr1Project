@@ -299,12 +299,21 @@
         </div>
     </div>
     <div class="users-table-wrap">
+        <div class="list-empty-state hidden" id="customerEmptyState" role="status">
+            <svg class="list-empty-icon" xmlns="http://www.w3.org/2000/svg" width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+                <path d="M12 8v8M8 12h8"></path>
+            </svg>
+            <h2>Add your first customer</h2>
+            <p>Customers you add will show up here.</p>
+            <button type="button" class="customer-add-btn hidden" id="addFirstCustomerBtn">+ Add Customer</button>
+        </div>
         <table class="users-table">
             <thead><tr><th>No.</th><th>Name</th><th>Address</th><th>Pay Term</th><th>Status</th><th>Stamp</th><th id="customerActionHeader" class="hidden">Action</th></tr></thead>
             <tbody id="customersTableBody"></tbody>
         </table>
     </div>
-    <div class="list-toolbar">
+    <div class="list-toolbar" id="customerListToolbar">
         <button type="button" class="user-action-btn" id="customerPrev">Previous</button>
         <span id="customerPageInfo"></span>
         <button type="button" class="user-action-btn" id="customerNext">Next</button>
@@ -316,9 +325,33 @@
             <h1>Products</h1>
             <p>Stock management, product listing, and fulfillment.</p>
         </div>
+        <div class="customer-controls">
+            <select id="productStatus">
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+                <option value="all">All</option>
+            </select>
+            <input type="search" id="productSearch" placeholder="🔍 Search product...">
+        </div>
     </div>
     <div class="users-table-wrap">
-        <p class="users-table-state">Coming soon.</p>
+        <div class="list-empty-state hidden" id="productsEmptyState" role="status">
+            <svg class="list-empty-icon" xmlns="http://www.w3.org/2000/svg" width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+                <path d="M12 8v8M8 12h8"></path>
+            </svg>
+            <h2>Add your first product</h2>
+            <p>Products you add will show up here.</p>
+        </div>
+        <table class="users-table">
+            <thead><tr><th>Product Code</th><th>Description</th><th>Unit</th><th>Price</th><th>Status</th><th>Stamp</th></tr></thead>
+            <tbody id="productsTableBody"></tbody>
+        </table>
+    </div>
+    <div class="list-toolbar" id="productListToolbar">
+        <button type="button" class="user-action-btn" id="productPrev">Previous</button>
+        <span id="productPageInfo"></span>
+        <button type="button" class="user-action-btn" id="productNext">Next</button>
     </div>
 </section>
 
