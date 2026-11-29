@@ -30,6 +30,7 @@ document.addEventListener("DOMContentLoaded", function () {
     let currentUserRole = "user";   // "user" | "admin" | "superadmin"
     let currentUserRights = new Set();
     let currentUserModules = new Set();
+    let moduleAccessRequest = 0;
     let usersLoaded = false;        // true once the users table has been fetched (avoids refetching)
     let usersById = new Map();      // lookup of users by id, used by the Edit/Rights buttons
 
@@ -257,19 +258,19 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // Admins/superadmins see every module. Regular users only see modules
     // listed in their profile (/me -> modules). Elements carry a
-async function applyModuleAccess(role) {
+async function applyModuleAccess(role, userDetails) {
+    const requestId = ++moduleAccessRequest;
     const isAdmin = ["admin", "superadmin"].includes(role);
     let modules = [];
-    currentUserRights = new Set();
-    currentUserModules = new Set();
-    updateCustomerActionVisibility();
     if (!isAdmin) {
         document.querySelectorAll("[data-module-access]").forEach(el => el.classList.add("hidden"));
     }
-    const me = await fetchMe();
+    const me = userDetails || await fetchMe();
+    if (requestId !== moduleAccessRequest) return currentUserModules.has(1);
     modules = isAdmin ? [1, 2, 3, 4, 5] : (me && me.modules) || [];
-    currentUserRights = new Set((me && me.permissions) || []);
+    const permissions = (me && Array.isArray(me.permissions)) ? me.permissions : [];
     const allowed = new Set(modules.map(Number));
+    currentUserRights = new Set(permissions);
     currentUserModules = allowed;
     document.querySelectorAll("[data-module-access]").forEach(el => {
         el.classList.toggle("hidden", !(isAdmin || allowed.has(Number(el.dataset.moduleAccess))));
@@ -294,12 +295,15 @@ function updateCustomerActionVisibility() {
     // Switch from the landing page to the dashboard after a successful login:
     // sets the user's name/role badge, shows or hides admin-only items,
     // applies module access, and swaps the visible view.
-    function navigateToDashboard(name, role, modules) {
+    async function navigateToDashboard(name, role, userDetails) {
         const userName = name || "User";
         // Normalise the role; anything unknown becomes plain "user"
         currentUserRole = ["admin", "superadmin"].includes(String(role || "").toLowerCase())
             ? String(role).toLowerCase()
             : "user";
+        currentUserRights = new Set();
+        currentUserModules = new Set();
+        moduleAccessRequest += 1;
             resetDashboardState();
         document.getElementById("dashUserName").textContent = userName;
         const roleBadge = document.getElementById("dashUserRole");
@@ -313,7 +317,7 @@ function updateCustomerActionVisibility() {
         administrationLabel.classList.toggle("hidden", !canManageUsers);
         // Hide nav buttons for pages this role may not view (module-gated ones are handled below)
          document.querySelectorAll("[data-dashboard-page]:not([data-module-access])").forEach(b => b.classList.toggle("hidden", !canViewPage(b.dataset.dashboardPage)));
-        applyModuleAccess(currentUserRole); 
+        await applyModuleAccess(currentUserRole, userDetails);
         document.getElementById("bannerUserName").textContent = userName.split(" ")[0]; // first name in welcome banner
         closeModal();
         landingView.classList.add("hidden");
@@ -1210,7 +1214,7 @@ customerEl("customerNext").addEventListener("click", () => loadCustomers(custome
                 return;
             }
 
-            navigateToDashboard(displayName(r.data.user), r.data.user.role);
+            await navigateToDashboard(displayName(r.data.user), r.data.user.role, r.data.user);
         } catch (err) {
             console.error("Login error:", err);
             msg.textContent = "Unable to connect to the server.";
@@ -1382,7 +1386,7 @@ customerEl("customerNext").addEventListener("click", () => loadCustomers(custome
                 firstLoginMode = false;
                 resetFlow = "request";
                 const me = await fetchMe();
-                navigateToDashboard(me ? displayName(me) : "User", me ? me.role : "user");
+                await navigateToDashboard(me ? displayName(me) : "User", me ? me.role : "user", me);
                 return;
             }
 
@@ -1752,7 +1756,7 @@ async function openRightsModal(userId, userName) {
             const me = await fetchMe();
             if (!me) { clearSession(); return; }
             if (me.must_change_password) { showFirstLoginPassword(); return; }
-            navigateToDashboard(displayName(me), me.role);
+            await navigateToDashboard(displayName(me), me.role, me);
         } catch (err) {
             console.error("Session restore failed:", err);
         }
