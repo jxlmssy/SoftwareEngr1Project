@@ -276,6 +276,7 @@ async function applyModuleAccess(role, userDetails) {
         el.classList.toggle("hidden", !(isAdmin || allowed.has(Number(el.dataset.moduleAccess))));
     });
     updateCustomerActionVisibility();
+    updateProductActionVisibility();
     return isAdmin || allowed.has(1);
 }
 
@@ -304,6 +305,17 @@ function updateCustomerActionVisibility() {
             button.classList.toggle("hidden", !allowed);
         });
         action.classList.toggle("hidden", !action.querySelector("[data-customer-action]:not(.hidden)"));
+    });
+}
+
+function updateProductActionVisibility() {
+    const canAdd = currentUserRights.has("product_add");
+    const canEdit = currentUserRights.has("product_edit");
+    document.getElementById("productAddBtn").classList.toggle("hidden", !canAdd);
+    document.getElementById("productsAddFirstBtn").classList.toggle("hidden", !canAdd);
+    document.getElementById("productActionHeader").classList.toggle("hidden", !canEdit);
+    document.getElementById("productsTableBody").querySelectorAll(".product-edit-action").forEach(action => {
+        action.classList.toggle("hidden", !canEdit);
     });
 }
 
@@ -391,7 +403,7 @@ function updateCustomerActionVisibility() {
     }
 
     let customerPage = 1, customerTimer, customerRequest = 0, editingCustno = null;
-    let productPage = 1, productTimer, productRequest = 0;
+    let productPage = 1, productTimer, productRequest = 0, editingProdcode = null;
 const customerHeaders = () => ({
     "Content-Type": "application/json",
     Authorization: "Bearer " + sessionStorage.getItem("access_token")
@@ -603,7 +615,7 @@ async function loadProducts(page) {
         page
     });
     setProductEmptyState(false);
-    setTableState(tbody, "Loading...", 6);
+    setTableState(tbody, "Loading...", 7);
     try {
         const response = await fetch(API + "/product?" + params, {
             headers: { Authorization: "Bearer " + sessionStorage.getItem("access_token") }
@@ -611,7 +623,7 @@ async function loadProducts(page) {
         const data = await response.json();
         if (requestNo !== productRequest) return;
         if (!response.ok) {
-            setTableState(tbody, data.error || "Unable to load products.", 6);
+            setTableState(tbody, data.error || "Unable to load products.", 7);
             return;
         }
 
@@ -627,28 +639,101 @@ async function loadProducts(page) {
                 setProductEmptyState(true);
                 return;
             }
-            setTableState(tbody, "No records found.", 6);
+            setTableState(tbody, "No records found.", 7);
             return;
         }
 
         tbody.replaceChildren(...data.rows.map(product => {
             const row = document.createElement("tr");
+            const action = document.createElement("td");
+            action.className = "product-edit-action user-actions-cell";
+            if (currentUserRights.has("product_edit")) {
+                const editButton = document.createElement("button");
+                editButton.type = "button";
+                editButton.className = "user-action-btn edit";
+                editButton.textContent = "Edit ✎";
+                editButton.addEventListener("click", () => openProductModal(product));
+                action.append(editButton);
+            } else {
+                action.classList.add("hidden");
+            }
             row.append(
                 createUserCell(product.prodcode),
                 createUserCell(product.description),
                 createUserCell(product.unit),
                 createUserCell(product.price == null ? "" : doll(product.price)),
                 statusCell(product.is_deleted ? "inactive" : "active"),
-                createUserCell(fmtStamp(product.stamp))
+                createUserCell(fmtStamp(product.stamp)),
+                action
             );
             return row;
         }));
+        updateProductActionVisibility();
     } catch (error) {
         if (requestNo !== productRequest) return;
         console.error("Load products error:", error);
-        setTableState(tbody, "Unable to connect to the server.", 6);
+        setTableState(tbody, "Unable to connect to the server.", 7);
     }
 }
+
+function openProductModal(product) {
+    const isEditing = Boolean(product);
+    if (isEditing ? !currentUserRights.has("product_edit") : !currentUserRights.has("product_add")) return;
+    editingProdcode = isEditing ? product.prodcode : null;
+    document.getElementById("productForm").reset();
+    document.getElementById("productMessage").textContent = "";
+    document.getElementById("productModalTitle").textContent = isEditing ? "Edit Product" : "Add Product";
+    document.getElementById("productModalSubtitle").textContent = isEditing
+        ? "To edit product's details, fill out the following."
+        : "To add product, fill out the following.";
+    document.getElementById("productSubmitBtn").textContent = isEditing ? "Update edit" : "Save edit";
+    document.getElementById("productCode").readOnly = isEditing;
+    if (isEditing) {
+        document.getElementById("productCode").value = product.prodcode;
+        document.getElementById("productDescription").value = product.description || "";
+        document.getElementById("productUnit").value = product.unit || "";
+    }
+    document.getElementById("productModal").classList.remove("hidden");
+}
+
+function closeProductModal() {
+    document.getElementById("productModal").classList.add("hidden");
+    editingProdcode = null;
+}
+
+document.getElementById("productForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const isEditing = Boolean(editingProdcode);
+    const submitButton = document.getElementById("productSubmitBtn");
+    submitButton.disabled = true;
+    try {
+        const response = await fetch(API + "/product" + (isEditing ? "/" + encodeURIComponent(editingProdcode) : ""), {
+            method: isEditing ? "PUT" : "POST",
+            headers: customerHeaders(),
+            body: JSON.stringify({
+                prodcode: document.getElementById("productCode").value.trim(),
+                description: document.getElementById("productDescription").value.trim(),
+                unit: document.getElementById("productUnit").value
+            })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            document.getElementById("productMessage").textContent = data.error || "Unable to save product.";
+            return;
+        }
+        closeProductModal();
+        if (!isEditing) {
+            document.getElementById("productSearch").value = "";
+            document.getElementById("productStatus").value = "active";
+        }
+        await loadProducts(isEditing ? productPage : 1);
+    } catch (error) {
+        console.error("Save product error:", error);
+        document.getElementById("productMessage").textContent = "Unable to connect to the server.";
+    } finally {
+        submitButton.disabled = false;
+    }
+});
 
 function setProductEmptyState(isEmpty) {
     document.getElementById("productsEmptyState").classList.toggle("hidden", !isEmpty);
@@ -666,6 +751,12 @@ document.getElementById("productStatus").addEventListener("change", () => {
 });
 document.getElementById("productPrev").addEventListener("click", () => loadProducts(productPage - 1));
 document.getElementById("productNext").addEventListener("click", () => loadProducts(productPage + 1));
+document.getElementById("productAddBtn").addEventListener("click", () => openProductModal());
+document.getElementById("productsAddFirstBtn").addEventListener("click", () => openProductModal());
+document.getElementById("closeProductBtn").addEventListener("click", closeProductModal);
+document.getElementById("productModal").addEventListener("click", event => {
+    if (event.target === document.getElementById("productModal")) closeProductModal();
+});
 
     // USER MANAGEMENT: small UI helpers
 

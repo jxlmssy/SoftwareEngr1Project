@@ -909,6 +909,56 @@ app.get("/api/product", requireAuth, requirePasswordSet, requireModule(2), async
     }));
     res.json({ rows, total: count, productCount: productCountResult.count, page, pageSize });
 });
+// Implement product add API with validation. Only users with the "product_add" right can add products. Validates that all fields are filled, product code is unique, and unit is one of the allowed values.
+app.post("/api/product", requireAuth, requirePasswordSet, requireRight(2, "product_add"), async (req, res) => {
+    const prodcode = text(req.body.prodcode).toUpperCase();
+    const description = text(req.body.description);
+    const unit = text(req.body.unit).toLowerCase();
+    if (!prodcode || !description || !unit) {
+        return res.status(400).json({ error: "Product code, description, and unit are required." });
+    }
+    if (prodcode.length > 6 || description.length > 30) {
+        return res.status(400).json({ error: "Product code must be 6 characters or fewer and description 30 characters or fewer." });
+    }
+    if (!["pc", "ea", "mtr", "pkg", "ltr"].includes(unit)) {
+        return res.status(400).json({ error: "Unit must be pc, ea, mtr, pkg, or ltr." });
+    }
+
+    const { error } = await admin.from("product").insert({ prodcode, description, unit, is_deleted: false });
+    if (error) {
+        console.error("Product add error:", error);
+        return res.status(400).json({
+            error: error.code === "23505" ? "That product code already exists." : "Unable to add product."
+        });
+    }
+    res.status(201).json({ message: "Product added." });
+});
+
+app.put("/api/product/:prodcode", requireAuth, requirePasswordSet, requireRight(2, "product_edit"), async (req, res) => {
+    const description = text(req.body.description);
+    const unit = text(req.body.unit).toLowerCase();
+    if (!description || !unit) {
+        return res.status(400).json({ error: "Description and unit are required." });
+    }
+    if (description.length > 30) {
+        return res.status(400).json({ error: "Description must be 30 characters or fewer." });
+    }
+    if (!["pc", "ea", "mtr", "pkg", "ltr"].includes(unit)) {
+        return res.status(400).json({ error: "Unit must be pc, ea, mtr, pkg, or ltr." });
+    }
+
+    const { data, error } = await admin.from("product")
+        .update({ description, unit })
+        .eq("prodcode", req.params.prodcode)
+        .select("prodcode")
+        .maybeSingle();
+    if (error) {
+        console.error("Product update error:", error);
+        return res.status(500).json({ error: "Unable to update product." });
+    }
+    if (!data) return res.status(404).json({ error: "Product not found." });
+    res.json({ message: "Product updated." });
+});
 const text = v => (typeof v === "string" ? v.trim() : "");
 
 // Add a new customer. Validates that all fields are filled and that the customer number is unique. Only users with the "customer_add" right can add customers.
