@@ -1,6 +1,8 @@
 const express = require("express");
 const cors = require("cors");
-require("dotenv").config(); // loads SUPABASE_* keys from the .env file
+// Loads SUPABASE_* keys from backend/.env, no matter which folder the server is
+// started from. If the file is missing (e.g. on a host), real env vars are used.
+require("dotenv").config({ path: require("path").join(__dirname, ".env") });
  
 const { createClient } = require("@supabase/supabase-js");
  
@@ -861,6 +863,12 @@ app.put("/api/customer/:custno", requireAuth, requirePasswordSet, requireRight(1
     res.json({ message: "Customer updated." });
 });
 
-// Start the server on port 3000
-const PORT = 3000;
-app.listen(PORT, () => console.log(`Backend running at http://localhost:${PORT}`));
+// Export the app so other code (e.g. a serverless host or tests) can use it
+module.exports = app;
+
+// When run directly (npm start), start a normal server on port 3000
+if (require.main === module) {
+    const PORT = process.env.PORT || 3000;
+    app.listen(PORT, () => console.log(`Backend running at http://localhost:${PORT}`));
+}
+ 
