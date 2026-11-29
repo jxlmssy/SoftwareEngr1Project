@@ -142,6 +142,10 @@ body { font-family: 'Inter Variable', 'Inter', sans-serif; background-color: #0b
 .user-action-btn.edit { background: #202b41; }
 .user-action-btn:disabled { opacity: 0.55; cursor: wait; }
 .users-table-state { height: 70px; text-align: center; color: #94a3b8 !important; }
+.list-empty-state { min-height: 320px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 32px 20px; text-align: center; }
+.list-empty-icon { color: #64748b; }
+.list-empty-state h2 { margin: 0; color: #f8fafc; font-size: 16px; font-weight: 700; }
+.list-empty-state p { margin: 0 0 4px; color: #94a3b8; font-size: 13px; }
 
 .modal-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background-color: rgba(11, 13, 23, 0.85); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 16px; }
 .modal-card { background: #fff; border-radius: 12px; width: 100%; max-width: 410px; padding: 32px 28px; box-shadow: 0 12px 36px rgba(0,0,0,0.4); position: relative; max-height: 90vh; overflow-y: auto; }
@@ -246,7 +250,7 @@ body { font-family: 'Inter Variable', 'Inter', sans-serif; background-color: #0b
 
 .customer-heading { align-items: center; flex-wrap: wrap; }
 .customer-controls { margin-left: auto; }
-.customer-controls #customerSearch { width: 200px; }
+.customer-controls #customerSearch, .customer-controls #productSearch { width: 200px; }
 
 .customer-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 .customer-controls select, .customer-controls input { height: 38px; padding: 0 10px; background: #151929; color: #fff; border: 1px solid #334155; border-radius: 6px; }
