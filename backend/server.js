@@ -871,6 +871,36 @@ app.put("/api/customer/:custno", requireAuth, requirePasswordSet, requireRight(1
     if (error || !data.length) return res.status(400).json({ error: "Unable to update customer." });
     res.json({ message: "Customer updated." });
 });
+//Customer soft delete: marks the customer as inactive (is_deleted = true) instead of removing the row
+app.delete("/api/customer/:custno", requireAuth, requirePasswordSet, requireRight(1, "customer_delete"), async (req, res) => {
+    const { data, error } = await admin.from("customer_active")
+        .update({ is_deleted: true })
+        .eq("custno", req.params.custno)
+        .eq("is_deleted", false)
+        .select("custno")
+        .maybeSingle();
+    if (error) {
+        console.error("Customer delete error:", error);
+        return res.status(500).json({ error: "Unable to deactivate customer." });
+    }
+    if (!data) return res.status(404).json({ error: "Active customer not found." });
+    res.json({ message: "Customer marked inactive." });
+});
+
+app.post("/api/customer/:custno/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+    const { data, error } = await admin.from("customer")
+        .update({ is_deleted: false })
+        .eq("custno", req.params.custno)
+        .eq("is_deleted", true)
+        .select("custno")
+        .maybeSingle();
+    if (error) {
+        console.error("Customer restore error:", error);
+        return res.status(500).json({ error: "Unable to restore customer." });
+    }
+    if (!data) return res.status(404).json({ error: "Inactive customer not found." });
+    res.json({ message: "Customer restored." });
+});
 
 // Export the app so other code (e.g. a serverless host or tests) can use it
 module.exports = app;
