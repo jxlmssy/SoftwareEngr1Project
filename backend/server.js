@@ -825,7 +825,7 @@ app.get("/api/customer", requireAuth, requirePasswordSet, requireModule(1), asyn
     const pageSize = 20;
     const isAdmin = ["admin", "superadmin"].includes(req.profile.role);
 
-    let query = admin.from("customer")
+    let query = admin.from("customer_active")
         .select("custno, custname, address, payterm, is_deleted, stamp", { count: "exact" });
 
     // Regular users only ever see active customers
