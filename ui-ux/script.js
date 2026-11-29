@@ -283,11 +283,27 @@ function canUseCustomerRight(right) {
     return currentUserRights.has(right);
 }
 
+function canRestoreCustomers() {
+    return ["admin", "superadmin"].includes(currentUserRole);
+}
+
 function updateCustomerActionVisibility() {
     customerEl("addCustomerBtn").classList.toggle("hidden", !canUseCustomerRight("customer_add"));
-    customerEl("customerActionHeader").classList.toggle("hidden", !canUseCustomerRight("customer_edit"));
-    customerEl("customersTableBody").querySelectorAll(".customer-edit-action")
-        .forEach(action => action.classList.toggle("hidden", !canUseCustomerRight("customer_edit")));
+    const canSeeActions = canUseCustomerRight("customer_edit") ||
+        canUseCustomerRight("customer_delete") || canRestoreCustomers();
+    customerEl("customerActionHeader").classList.toggle("hidden", !canSeeActions);
+    customerEl("customersTableBody").querySelectorAll(".customer-edit-action").forEach(action => {
+        action.querySelectorAll("[data-customer-action]").forEach(button => {
+            const actionType = button.dataset.customerAction;
+            const allowed = actionType === "edit"
+                ? canUseCustomerRight("customer_edit")
+                : actionType === "delete"
+                    ? canUseCustomerRight("customer_delete")
+                    : canRestoreCustomers();
+            button.classList.toggle("hidden", !allowed);
+        });
+        action.classList.toggle("hidden", !action.querySelector("[data-customer-action]:not(.hidden)"));
+    });
 }
 
     // DASHBOARD NAVIGATION
@@ -398,20 +414,28 @@ async function loadCustomers(page) {
         customerEl("customerPageInfo").textContent = `Page ${data.page} of ${pages}`;
         customerEl("customerPrev").disabled = data.page <= 1;
         customerEl("customerNext").disabled = data.page >= pages;
-        if (!data.rows.length) return setTableState(tbody, "No records found.", 7);
+        if (!data.rows.length) {
+            if (page > pages && data.total > 0) return loadCustomers(pages);
+            return setTableState(tbody, "No records found.", 7);
+        }
 
         tbody.replaceChildren(...data.rows.map(c => {
             const tr = document.createElement("tr");
             const action = document.createElement("td");
-            action.className = "customer-edit-action";
-            if (canUseCustomerRight("customer_edit")) {
-                const btn = document.createElement("button");
-                btn.type = "button";
-                btn.className = "user-action-btn";
-                btn.textContent = "Edit ✎";
-                btn.addEventListener("click", () => openCustomerModal(c));
-                action.append(btn);
+            action.className = "customer-edit-action user-actions-cell";
+            if (c.is_deleted) {
+                if (canRestoreCustomers()) {
+                    action.append(createCustomerActionButton("Restore", "approve", "restore", () => confirmCustomerAction(c, "restore")));
+                }
             } else {
+                if (canUseCustomerRight("customer_edit")) {
+                    action.append(createCustomerActionButton("Edit ✎", "", "edit", () => openCustomerModal(c)));
+                }
+                if (canUseCustomerRight("customer_delete")) {
+                    action.append(createCustomerActionButton("Delete", "disapprove", "delete", () => confirmCustomerAction(c, "delete")));
+                }
+            }
+            if (!action.childElementCount) {
                 action.classList.add("hidden");
             }
             tr.append(
@@ -422,9 +446,69 @@ async function loadCustomers(page) {
             );
             return tr;
         }));
+        updateCustomerActionVisibility();
     } catch (err) {
         console.error("Load customers error:", err);
         setTableState(tbody, "Unable to connect to the server.", 7);
+    }
+}
+
+function createCustomerActionButton(label, variant, action, onClick) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "user-action-btn" + (variant ? " " + variant : "");
+    button.dataset.customerAction = action;
+    button.textContent = label;
+    button.addEventListener("click", onClick);
+    return button;
+}
+
+let pendingCustomerAction = null;
+
+function confirmCustomerAction(customer, action) {
+    pendingCustomerAction = { custno: customer.custno, action };
+    const isRestore = action === "restore";
+    customerEl("customerActionTitle").textContent = isRestore ? "Restore customer?" : "Delete customer?";
+    customerEl("customerActionDescription").textContent = isRestore
+        ? `${customer.custno} - ${customer.custname} will become Active again.`
+        : `${customer.custno} - ${customer.custname} will be marked Inactive. You can restore it later.`;
+    customerEl("customerActionMessage").textContent = "";
+    const confirmButton = customerEl("confirmCustomerActionBtn");
+    confirmButton.textContent = isRestore ? "Restore" : "Delete";
+    confirmButton.classList.toggle("restore", isRestore);
+    confirmButton.disabled = false;
+    customerEl("customerActionModal").classList.remove("hidden");
+}
+
+function closeCustomerActionModal() {
+    pendingCustomerAction = null;
+    customerEl("customerActionModal").classList.add("hidden");
+}
+
+async function submitCustomerAction() {
+    if (!pendingCustomerAction) return;
+    const { custno, action } = pendingCustomerAction;
+    const button = customerEl("confirmCustomerActionBtn");
+    button.disabled = true;
+    try {
+        const isRestore = action === "restore";
+        const endpoint = API + "/customer/" + encodeURIComponent(custno) + (isRestore ? "/restore" : "");
+        const response = await fetch(endpoint, {
+            method: isRestore ? "POST" : "DELETE",
+            headers: customerHeaders()
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            customerEl("customerActionMessage").textContent = data.error || "Unable to update customer status.";
+            return;
+        }
+        closeCustomerActionModal();
+        await loadCustomers(customerPage);
+    } catch (error) {
+        console.error("Customer status update error:", error);
+        customerEl("customerActionMessage").textContent = "Unable to connect to the server.";
+    } finally {
+        button.disabled = false;
     }
 }
 
@@ -487,6 +571,12 @@ customerEl("customerSearch").addEventListener("input", () => {
 customerEl("customerStatus").addEventListener("change", () => loadCustomers(1));
 customerEl("customerPrev").addEventListener("click", () => loadCustomers(customerPage - 1));
 customerEl("customerNext").addEventListener("click", () => loadCustomers(customerPage + 1));
+customerEl("confirmCustomerActionBtn").addEventListener("click", submitCustomerAction);
+customerEl("cancelCustomerActionBtn").addEventListener("click", closeCustomerActionModal);
+customerEl("closeCustomerActionBtn").addEventListener("click", closeCustomerActionModal);
+customerEl("customerActionModal").addEventListener("click", event => {
+    if (event.target === customerEl("customerActionModal")) closeCustomerActionModal();
+});
 
     // USER MANAGEMENT: small UI helpers
 
