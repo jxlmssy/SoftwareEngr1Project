@@ -150,6 +150,26 @@ function allowedModules(authUser, profile) {
     const m = authUser && authUser.app_metadata && authUser.app_metadata.modules;
     return Array.isArray(m) ? m.map(Number).filter(n => ALL_MODULES.includes(n)) : [];
 }
+
+async function allowedRights(authUser) {
+    const savedPermissions = Array.isArray(authUser.app_metadata?.permissions)
+        ? authUser.app_metadata.permissions.filter(permission => permission && typeof permission === "object")
+        : [];
+    const rightIds = [...new Set(savedPermissions.map(permission => Number(permission.right_id))
+        .filter(rightId => Number.isSafeInteger(rightId) && rightId > 0))];
+    if (!rightIds.length) return [];
+
+    const { data, error } = await admin.from("rights_catalogue")
+        .select("right_id, right_name")
+        .in("right_id", rightIds)
+        .eq("is_deleted", false);
+    if (error) throw error;
+
+    const savedRightIds = new Set(savedPermissions.map(permission => Number(permission.right_id)));
+    return (data || [])
+        .filter(right => savedRightIds.has(Number(right.right_id)))
+        .map(right => right.right_name);
+}
  
  
  
@@ -259,6 +279,12 @@ app.post("/api/login", async (req, res) => {
             return res.status(result.status).json({ error: result.error });
         }
  
+        const { data: currentAuthData, error: currentAuthError } =
+            await admin.auth.admin.getUserById(data.user.id);
+        if (currentAuthError || !currentAuthData.user) {
+            throw currentAuthError || new Error("Unable to load the signed-in user.");
+        }
+        const permissions = await allowedRights(currentAuthData.user);
         res.json({
             access_token: data.session.access_token,
             refresh_token: data.session.refresh_token,
@@ -268,7 +294,8 @@ app.post("/api/login", async (req, res) => {
                 id: result.profile.id,
                 email: result.profile.email,
                 role: result.profile.role,
-                modules: allowedModules(data.user, result.profile)
+                modules: allowedModules(currentAuthData.user, result.profile),
+                permissions
             }
         });
     } catch (err) {
@@ -395,38 +422,20 @@ app.post("/api/reset-password", async (req, res) => {
 app.get("/api/me", requireAuth, async (req, res) => {
     const authUser = await loadCurrentAuthUser(req, res);
     if (!authUser) return;
-    const savedPermissions = Array.isArray(authUser.app_metadata?.permissions)
-        ? authUser.app_metadata.permissions.filter(permission => permission && typeof permission === "object")
-        : [];
-    const rightIds = [...new Set(savedPermissions.map(permission => Number(permission.right_id))
-        .filter(rightId => Number.isSafeInteger(rightId) && rightId > 0))];
-    let permissions = [];
-
-    if (rightIds.length) {
-        const { data, error } = await admin.from("rights_catalogue")
-            .select("right_id, right_name")
-            .in("right_id", rightIds)
-            .eq("is_deleted", false);
-        if (error) {
-            console.error("Current user rights error:", error);
-            return res.status(500).json({ error: "Unable to load user permissions." });
-        }
-
-        const savedRights = new Set(savedPermissions.map(permission =>
-            `${Number(permission.module_id)}:${Number(permission.right_id)}`
-        ));
-        permissions = (data || [])
-            .filter(right => savedRights.has(`1:${Number(right.right_id)}`))
-            .map(right => right.right_name);
+    try {
+        const permissions = await allowedRights(authUser);
+        res.set("Cache-Control", "no-store");
+        res.json({
+            user: {
+                ...req.profile,
+                modules: allowedModules(authUser, req.profile),
+                permissions
+            }
+        });
+    } catch (error) {
+        console.error("Current user rights error:", error);
+        res.status(500).json({ error: "Unable to load user permissions." });
     }
-
-    res.json({
-        user: {
-            ...req.profile,
-            modules: allowedModules(authUser, req.profile),
-            permissions
-        }
-    });
 });
  
 // Set a new password (used for the forced first-login change) and clear the
