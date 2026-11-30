@@ -332,6 +332,7 @@
                 <option value="all">All</option>
             </select>
             <input type="search" id="productSearch" placeholder="🔍 Search product...">
+            <button type="button" class="customer-add-btn hidden" id="productAddBtn">+ Add Product</button>
         </div>
     </div>
     <div class="users-table-wrap">
@@ -342,9 +343,10 @@
             </svg>
             <h2>Add your first product</h2>
             <p>Products you add will show up here.</p>
+            <button type="button" class="customer-add-btn hidden" id="productsAddFirstBtn">+ Add Product</button>
         </div>
         <table class="users-table">
-            <thead><tr><th>Product Code</th><th>Description</th><th>Unit</th><th>Price</th><th>Status</th><th>Stamp</th></tr></thead>
+            <thead><tr><th>Product Code</th><th>Description</th><th>Unit</th><th>Price</th><th>Status</th><th>Stamp</th><th id="productActionHeader" class="hidden">Action</th></tr></thead>
             <tbody id="productsTableBody"></tbody>
         </table>
     </div>
@@ -423,6 +425,30 @@
                 <input type="text" id="custPayterm" placeholder="e.g. 45D, COD, Prepaid" required></div>
             <button type="submit" class="primary-modal-btn" id="customerSubmitBtn"></button>
             <p class="form-message error" id="customerMessage"></p>
+        </form>
+    </div>
+</div>
+
+<div class="modal-overlay hidden" id="productModal">
+    <div class="modal-card">
+        <button type="button" class="modal-close-btn" id="closeProductBtn" aria-label="Close">&times;</button>
+        <h2 class="modal-title-main" id="productModalTitle"></h2>
+        <p class="modal-subtitle" id="productModalSubtitle"></p>
+        <form id="productForm">
+            <div class="form-group">
+                <label for="productCode">Product Code</label>
+                <input type="text" id="productCode" placeholder="e.g. PC0001" maxlength="6" required>
+            </div>
+            <div class="form-group">
+                <label for="productDescription">Description</label>
+                <input type="text" id="productDescription" placeholder="Enter product description" maxlength="30" required>
+            </div>
+            <div class="form-group">
+                <label for="productUnit">Unit</label>
+                <input type="text" id="productUnit" placeholder="e.g. pc, ea, mtr, pkg, ltr" maxlength="3" required>
+            </div>
+            <button type="submit" class="primary-modal-btn" id="productSubmitBtn"></button>
+            <p class="form-message error" id="productMessage"></p>
         </form>
     </div>
 </div>
