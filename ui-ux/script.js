@@ -390,21 +390,25 @@ function updateProductActionVisibility() {
         return Boolean(p) && (!p.roles || p.roles.includes(currentUserRole));
     }
 
-    // Show one dashboard page and hide the others; update the title and the
-    // active sidebar button; lazily load data the first time a page is opened.
-    function showDashboardPage(page, customerAccessChecked) {
-       if (page === "customers" && !customerAccessChecked) {
+    // Show one dashboard page and refresh Customer access before loading its rows.
+    let dashboardPageRequest = 0;
+    async function showDashboardPage(page) {
+        const requestId = ++dashboardPageRequest;
+        if (page === "customers") {
             customerEl("customersView").classList.add("hidden");
-            applyModuleAccess(currentUserRole).then(canViewCustomers => {
-                showDashboardPage(canViewCustomers ? "customers" : "dashboard", true);
-            }).catch(error => {
+            try {
+                const canViewCustomers = await applyModuleAccess(currentUserRole);
+                if (requestId !== dashboardPageRequest) return;
+                if (!canViewCustomers) page = "dashboard";
+                else updateCustomerActionVisibility();
+            } catch (error) {
+                if (requestId !== dashboardPageRequest) return;
                 console.error("Refresh customer permissions error:", error);
                 currentUserRights = new Set();
                 currentUserModules = new Set();
                 updateCustomerActionVisibility();
-                showDashboardPage("dashboard", true);
-            });
-            return;
+                page = "dashboard";
+            }
         }
         if (page === "customers" && !currentUserModules.has(1)) page = "dashboard";
        if (!canViewPage(page)) page = "dashboard"; // fall back if not permitted
@@ -786,7 +790,7 @@ let activePriceProduct = null;
 let activePriceStatus = "active";
 let editingPriceDate = null;
 let priceHistoryRequest = 0;
-const priceCurrency = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" });
+const priceCurrency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
 function openPriceHistory(product) {
     const hasPriceAccess = ["admin", "superadmin"].includes(currentUserRole) ||
@@ -798,7 +802,7 @@ function openPriceHistory(product) {
     document.getElementById("priceHistoryTitle").textContent = "Price History";
     document.getElementById("priceHistorySubtitle").textContent =
         `${product.description} - Unit: ${product.unit}`;
-    document.getElementById("priceEditorForm").classList.add("hidden");
+    closePriceEditor();
     document.getElementById("priceHistoryMessage").textContent = "";
     document.getElementById("priceHistoryModal").classList.remove("hidden");
     loadPriceHistory();
@@ -807,9 +811,8 @@ function openPriceHistory(product) {
 function closePriceHistory() {
     priceHistoryRequest += 1;
     activePriceProduct = null;
-    editingPriceDate = null;
+    closePriceEditor();
     document.getElementById("priceHistoryModal").classList.add("hidden");
-    document.getElementById("priceEditorForm").classList.add("hidden");
 }
 
 async function loadPriceHistory() {
@@ -939,13 +942,25 @@ function updatePriceActionVisibility() {
 
 function openPriceEditor(price) {
     if (price ? !currentUserRights.has("product_price_edit") : !currentUserRights.has("product_price_add")) return;
+    if (!activePriceProduct) return;
     editingPriceDate = price ? price.effdate : null;
     document.getElementById("priceEditorTitle").textContent = price ? "Edit Price" : "Add Price";
+    document.getElementById("priceEditorSubtitle").textContent = price
+        ? "To edit price, update the following details."
+        : "To add price, fill out the following.";
+    document.getElementById("priceEditorForm").reset();
+    document.getElementById("priceProductCode").value = activePriceProduct.prodcode;
     document.getElementById("priceEffectiveDate").value = price ? price.effdate : "";
     document.getElementById("priceUnitPrice").value = price ? price.unitprice : "";
-    document.getElementById("priceEditorMessage").textContent = "";
-    document.getElementById("priceEditorForm").classList.remove("hidden");
+    document.getElementById("priceEditorModal").classList.remove("hidden");
     document.getElementById("priceEffectiveDate").focus();
+}
+
+function closePriceEditor() {
+    editingPriceDate = null;
+    document.getElementById("priceEditorModal").classList.add("hidden");
+    document.getElementById("priceEditorForm").reset();
+    document.getElementById("priceEditorMessage").textContent = "";
 }
 
 async function submitPriceEditor(event) {
@@ -971,8 +986,7 @@ async function submitPriceEditor(event) {
             document.getElementById("priceEditorMessage").textContent = data.error || "Unable to save price.";
             return;
         }
-        document.getElementById("priceEditorForm").classList.add("hidden");
-        editingPriceDate = null;
+        closePriceEditor();
         await loadPriceHistory();
         await loadProducts(productPage);
     } catch (error) {
@@ -1087,9 +1101,9 @@ document.querySelectorAll("[data-price-status]").forEach(button => button.addEve
     loadPriceHistory();
 }));
 document.getElementById("addPriceBtn").addEventListener("click", () => openPriceEditor());
-document.getElementById("cancelPriceBtn").addEventListener("click", () => {
-    editingPriceDate = null;
-    document.getElementById("priceEditorForm").classList.add("hidden");
+document.getElementById("closePriceEditorBtn").addEventListener("click", closePriceEditor);
+document.getElementById("priceEditorModal").addEventListener("click", event => {
+    if (event.target === document.getElementById("priceEditorModal")) closePriceEditor();
 });
 document.getElementById("priceEditorForm").addEventListener("submit", submitPriceEditor);
 

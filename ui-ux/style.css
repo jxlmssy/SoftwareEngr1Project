@@ -284,15 +284,13 @@ body { font-family: 'Inter Variable', 'Inter', sans-serif; background-color: #0b
 .price-row-btn { margin-right: 4px; padding: 3px 6px; border: 1px solid #aaa; border-radius: 3px; background: #fff; color: #222; font-size: 12px; cursor: pointer; }
 .price-row-btn.delete { border-color: #c66; color: #a22; }
 .price-row-btn.restore { border-color: #288a49; color: #237b40; }
-.price-editor { margin: 8px 0 12px; padding: 12px; border: 1px solid #dedede; border-radius: 5px; background: #fafafa; }
-.price-editor h3 { margin-bottom: 8px; color: #202124; font-size: 14px; }
-.price-editor-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.price-editor-fields label { display: grid; gap: 4px; color: #555; font-size: 11px; font-weight: 700; }
-.price-editor-fields input { width: 100%; min-height: 34px; padding: 5px 8px; border: 1px solid #ccc; border-radius: 4px; color: #222; font: inherit; }
-.price-editor-actions { display: flex; justify-content: flex-end; gap: 7px; }
-.price-editor-actions button { padding: 6px 10px; border: 1px solid #bbb; border-radius: 4px; background: #fff; color: #333; font-size: 11px; cursor: pointer; }
-.price-editor-actions #savePriceBtn { border-color: #171da2; background: #171da2; color: #fff; }
-.price-editor-actions button:disabled { opacity: 0.55; cursor: wait; }
+.price-editor-overlay { z-index: 1200; }
+.price-currency-input { position: relative; display: block; }
+.price-currency-input input { padding-left: 28px; }
+.price-currency-symbol { position: absolute; z-index: 1; top: 50%; left: 13px; color: #777b8d; font-size: 13px; font-weight: 400; transform: translateY(-50%); pointer-events: none; }
+#priceEditorForm .primary-modal-btn { margin-top: 2px; background: #171da2; }
+#priceEditorForm .primary-modal-btn:disabled { opacity: 0.55; cursor: wait; }
+#priceEditorMessage:empty { display: none; }
 #priceHistoryMessage:empty, #priceEditorMessage:empty { display: none; }
 
 #rightsModal .primary-modal-btn { background: #171da2; min-height: 54px; }
@@ -315,7 +313,6 @@ body { font-family: 'Inter Variable', 'Inter', sans-serif; background-color: #0b
     .management-add-btn { align-self: flex-end; }
     .price-history-card { padding: 16px 12px; }
     .price-history-heading { flex-wrap: wrap; padding-right: 28px; }
-    .price-editor-fields { grid-template-columns: 1fr; }
     .dash-navbar { padding: 0 12px; }
     .dash-nav-left { gap: 8px; }
     .brand-title { font-size: 13px; }
