@@ -465,6 +465,56 @@
         </form>
     </div>
 </div>
+
+<div class="modal-overlay hidden price-history-overlay" id="priceHistoryModal">
+    <section class="price-history-card" role="dialog" aria-modal="true" aria-labelledby="priceHistoryTitle">
+        <button type="button" class="modal-close-btn" id="closePriceHistoryBtn" aria-label="Close">&times;</button>
+        <div class="price-history-heading">
+            <div>
+                <h2 id="priceHistoryTitle">Price History</h2>
+                <p id="priceHistorySubtitle"></p>
+            </div>
+        </div>
+        <p class="form-message error" id="priceHistoryMessage" role="alert"></p>
+        <div class="price-history-tabs" role="group" aria-label="Filter price history">
+            <button type="button" data-price-status="active">Active (0)</button>
+            <button type="button" data-price-status="inactive">Inactive (0)</button>
+            <button type="button" data-price-status="all">All (0)</button>
+            <button type="button" class="price-add-btn hidden" id="addPriceBtn">+ Add Price</button>
+        </div>
+        <form id="priceEditorForm" class="price-editor hidden">
+            <h3 id="priceEditorTitle">Add Price</h3>
+            <div class="price-editor-fields">
+                <label for="priceEffectiveDate">Effective Date
+                    <input type="date" id="priceEffectiveDate" required>
+                </label>
+                <label for="priceUnitPrice">Unit Price
+                    <input type="number" id="priceUnitPrice" min="0.01" max="99999999.99" step="0.01" required>
+                </label>
+            </div>
+            <p class="form-message error" id="priceEditorMessage" role="alert"></p>
+            <div class="price-editor-actions">
+                <button type="button" id="cancelPriceBtn">Cancel</button>
+                <button type="submit" id="savePriceBtn">Save Price</button>
+            </div>
+        </form>
+        <div class="price-history-table-wrap">
+            <table class="price-history-table">
+                <thead>
+                    <tr>
+                        <th>Effective Date</th>
+                        <th>Unit Price</th>
+                        <th>Status</th>
+                        <th>Stamp</th>
+                        <th id="priceHistoryActionHeader" class="hidden">Action</th>
+                    </tr>
+                </thead>
+                <tbody id="priceHistoryBody"></tbody>
+            </table>
+        </div>
+    </section>
+</div>
+
     <div class="modal-overlay hidden" id="addUserModal">
         <div class="modal-card">
             <button type="button" class="modal-close-btn" id="closeAddUserBtn" aria-label="Close">&times;</button>
