@@ -959,6 +959,36 @@ app.put("/api/product/:prodcode", requireAuth, requirePasswordSet, requireRight(
     if (!data) return res.status(404).json({ error: "Product not found." });
     res.json({ message: "Product updated." });
 });
+
+app.delete("/api/product/:prodcode", requireAuth, requirePasswordSet, requireRight(2, "product_delete"), async (req, res) => {
+    const { data, error } = await admin.from("product")
+        .update({ is_deleted: true })
+        .eq("prodcode", req.params.prodcode)
+        .eq("is_deleted", false)
+        .select("prodcode")
+        .maybeSingle();
+    if (error) {
+        console.error("Product delete error:", error);
+        return res.status(500).json({ error: "Unable to deactivate product." });
+    }
+    if (!data) return res.status(404).json({ error: "Active product not found." });
+    res.json({ message: "Product marked inactive." });
+});
+
+app.post("/api/product/:prodcode/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+    const { data, error } = await admin.from("product")
+        .update({ is_deleted: false })
+        .eq("prodcode", req.params.prodcode)
+        .eq("is_deleted", true)
+        .select("prodcode")
+        .maybeSingle();
+    if (error) {
+        console.error("Product restore error:", error);
+        return res.status(500).json({ error: "Unable to restore product." });
+    }
+    if (!data) return res.status(404).json({ error: "Inactive product not found." });
+    res.json({ message: "Product restored." });
+});
 const text = v => (typeof v === "string" ? v.trim() : "");
 
 // Add a new customer. Validates that all fields are filled and that the customer number is unique. Only users with the "customer_add" right can add customers.

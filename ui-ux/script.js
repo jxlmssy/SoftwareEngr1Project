@@ -311,12 +311,25 @@ function updateCustomerActionVisibility() {
 function updateProductActionVisibility() {
     const canAdd = currentUserRights.has("product_add");
     const canEdit = currentUserRights.has("product_edit");
+    const canDelete = currentUserRights.has("product_delete");
+    const canRestore = canRestoreProducts();
     document.getElementById("productAddBtn").classList.toggle("hidden", !canAdd);
     document.getElementById("productsAddFirstBtn").classList.toggle("hidden", !canAdd);
-    document.getElementById("productActionHeader").classList.toggle("hidden", !canEdit);
+    document.getElementById("productActionHeader").classList.toggle("hidden", !(canEdit || canDelete || canRestore));
     document.getElementById("productsTableBody").querySelectorAll(".product-edit-action").forEach(action => {
-        action.classList.toggle("hidden", !canEdit);
+        action.querySelectorAll("[data-product-action]").forEach(button => {
+            const actionType = button.dataset.productAction;
+            const allowed = actionType === "edit" ? canEdit
+                : actionType === "delete" ? canDelete
+                    : canRestore;
+            button.classList.toggle("hidden", !allowed);
+        });
+        action.classList.toggle("hidden", !action.querySelector("[data-product-action]:not(.hidden)"));
     });
+}
+
+function canRestoreProducts() {
+    return ["admin", "superadmin"].includes(currentUserRole);
 }
 
     // DASHBOARD NAVIGATION
@@ -647,14 +660,19 @@ async function loadProducts(page) {
             const row = document.createElement("tr");
             const action = document.createElement("td");
             action.className = "product-edit-action user-actions-cell";
-            if (currentUserRights.has("product_edit")) {
-                const editButton = document.createElement("button");
-                editButton.type = "button";
-                editButton.className = "user-action-btn edit";
-                editButton.textContent = "Edit ✎";
-                editButton.addEventListener("click", () => openProductModal(product));
-                action.append(editButton);
+            if (product.is_deleted) {
+                if (canRestoreProducts()) {
+                    action.append(createProductActionButton("Restore", "approve", "restore", () => confirmProductAction(product, "restore")));
+                }
             } else {
+                if (currentUserRights.has("product_edit")) {
+                    action.append(createProductActionButton("Edit ✎", "edit", "edit", () => openProductModal(product)));
+                }
+                if (currentUserRights.has("product_delete")) {
+                    action.append(createProductActionButton("Delete", "disapprove", "delete", () => confirmProductAction(product, "delete")));
+                }
+            }
+            if (!action.childElementCount) {
                 action.classList.add("hidden");
             }
             row.append(
@@ -673,6 +691,65 @@ async function loadProducts(page) {
         if (requestNo !== productRequest) return;
         console.error("Load products error:", error);
         setTableState(tbody, "Unable to connect to the server.", 7);
+    }
+}
+
+function createProductActionButton(label, variant, action, onClick) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "user-action-btn" + (variant ? " " + variant : "");
+    button.dataset.productAction = action;
+    button.textContent = label;
+    button.addEventListener("click", onClick);
+    return button;
+}
+
+let pendingProductAction = null;
+
+function confirmProductAction(product, action) {
+    pendingProductAction = { prodcode: product.prodcode, action };
+    const isRestore = action === "restore";
+    document.getElementById("productActionTitle").textContent = isRestore ? "Restore product?" : "Delete product?";
+    document.getElementById("productActionDescription").textContent = isRestore
+        ? `${product.prodcode} - ${product.description} will become Active again.`
+        : `${product.prodcode} - ${product.description} will be marked Inactive. You can restore it later.`;
+    document.getElementById("productActionMessage").textContent = "";
+    const confirmButton = document.getElementById("confirmProductActionBtn");
+    confirmButton.textContent = isRestore ? "Restore" : "Delete";
+    confirmButton.classList.toggle("restore", isRestore);
+    confirmButton.disabled = false;
+    document.getElementById("productActionModal").classList.remove("hidden");
+}
+
+function closeProductActionModal() {
+    pendingProductAction = null;
+    document.getElementById("productActionModal").classList.add("hidden");
+}
+
+async function submitProductAction() {
+    if (!pendingProductAction) return;
+    const { prodcode, action } = pendingProductAction;
+    const button = document.getElementById("confirmProductActionBtn");
+    button.disabled = true;
+    try {
+        const isRestore = action === "restore";
+        const endpoint = API + "/product/" + encodeURIComponent(prodcode) + (isRestore ? "/restore" : "");
+        const response = await fetch(endpoint, {
+            method: isRestore ? "POST" : "DELETE",
+            headers: customerHeaders()
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            document.getElementById("productActionMessage").textContent = data.error || "Unable to update product status.";
+            return;
+        }
+        closeProductActionModal();
+        await loadProducts(productPage);
+    } catch (error) {
+        console.error("Product status update error:", error);
+        document.getElementById("productActionMessage").textContent = "Unable to connect to the server.";
+    } finally {
+        button.disabled = false;
     }
 }
 
@@ -756,6 +833,12 @@ document.getElementById("productsAddFirstBtn").addEventListener("click", () => o
 document.getElementById("closeProductBtn").addEventListener("click", closeProductModal);
 document.getElementById("productModal").addEventListener("click", event => {
     if (event.target === document.getElementById("productModal")) closeProductModal();
+});
+document.getElementById("confirmProductActionBtn").addEventListener("click", submitProductAction);
+document.getElementById("cancelProductActionBtn").addEventListener("click", closeProductActionModal);
+document.getElementById("closeProductActionBtn").addEventListener("click", closeProductActionModal);
+document.getElementById("productActionModal").addEventListener("click", event => {
+    if (event.target === document.getElementById("productActionModal")) closeProductActionModal();
 });
 
     // USER MANAGEMENT: small UI helpers
