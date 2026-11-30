@@ -909,7 +909,9 @@ app.get("/api/product", requireAuth, requirePasswordSet, requireModule(2), async
     }));
     res.json({ rows, total: count, productCount: productCountResult.count, page, pageSize });
 });
-// Implement product add API with validation. Only users with the "product_add" right can add products. Validates that all fields are filled, product code is unique, and unit is one of the allowed values.
+// Implement product add API with validation. 
+// Only users with the "product_add" right can add products. 
+// Validates that all fields are filled, product code is unique, and unit is one of the allowed values.
 app.post("/api/product", requireAuth, requirePasswordSet, requireRight(2, "product_add"), async (req, res) => {
     const prodcode = text(req.body.prodcode).toUpperCase();
     const description = text(req.body.description);
@@ -969,6 +971,7 @@ app.delete("/api/product/:prodcode", requireAuth, requirePasswordSet, requireRig
         .maybeSingle();
     if (error) {
         console.error("Product delete error:", error);
+        const relatedCount = String(error.message || "").match(/(\d+) active related record\(s\) still exist/);
         return res.status(500).json({ error: "Unable to deactivate product." });
     }
     if (!data) return res.status(404).json({ error: "Active product not found." });
@@ -1017,7 +1020,7 @@ app.put("/api/customer/:custno", requireAuth, requirePasswordSet, requireRight(1
 });
 //Customer soft delete: marks the customer as inactive (is_deleted = true) instead of removing the row
 app.delete("/api/customer/:custno", requireAuth, requirePasswordSet, requireRight(1, "customer_delete"), async (req, res) => {
-    const { data, error } = await admin.from("customer_active")
+    const { data, error } = await admin.from("customer")
         .update({ is_deleted: true })
         .eq("custno", req.params.custno)
         .eq("is_deleted", false)

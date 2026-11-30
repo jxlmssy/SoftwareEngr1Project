@@ -291,10 +291,8 @@ function canRestoreCustomers() {
 function updateCustomerActionVisibility() {
     customerEl("addCustomerBtn").classList.toggle("hidden", !canUseCustomerRight("customer_add"));
     customerEl("addFirstCustomerBtn").classList.toggle("hidden", !canUseCustomerRight("customer_add"));
-    const canSeeActions = canUseCustomerRight("customer_edit") ||
-        canUseCustomerRight("customer_delete") || canRestoreCustomers();
-    customerEl("customerActionHeader").classList.toggle("hidden", !canSeeActions);
-    customerEl("customersTableBody").querySelectorAll(".customer-edit-action").forEach(action => {
+    const actions = customerEl("customersTableBody").querySelectorAll(".customer-edit-action");
+    actions.forEach(action => {
         action.querySelectorAll("[data-customer-action]").forEach(button => {
             const actionType = button.dataset.customerAction;
             const allowed = actionType === "edit"
@@ -306,6 +304,34 @@ function updateCustomerActionVisibility() {
         });
         action.classList.toggle("hidden", !action.querySelector("[data-customer-action]:not(.hidden)"));
     });
+    customerEl("customerActionHeader").classList.toggle(
+        "hidden",
+        !Array.from(actions).some(action => !action.classList.contains("hidden"))
+    );
+}
+
+function updateProductActionVisibility() {
+    const canAdd = currentUserRights.has("product_add");
+    const canEdit = currentUserRights.has("product_edit");
+    const canDelete = currentUserRights.has("product_delete");
+    const canRestore = ["admin", "superadmin"].includes(currentUserRole);
+    document.getElementById("productAddBtn").classList.toggle("hidden", !canAdd);
+    document.getElementById("productsAddFirstBtn").classList.toggle("hidden", !canAdd);
+    const actions = document.getElementById("productsTableBody").querySelectorAll(".product-edit-action");
+    actions.forEach(action => {
+        action.querySelectorAll("[data-product-action]").forEach(button => {
+            const actionType = button.dataset.productAction;
+            const allowed = actionType === "edit" ? canEdit
+                : actionType === "delete" ? canDelete
+                    : canRestore;
+            button.classList.toggle("hidden", !allowed);
+        });
+        action.classList.toggle("hidden", !action.querySelector("[data-product-action]:not(.hidden)"));
+    });
+    document.getElementById("productActionHeader").classList.toggle(
+        "hidden",
+        !Array.from(actions).some(action => !action.classList.contains("hidden"))
+    );
 }
 
     // DASHBOARD NAVIGATION
@@ -408,6 +434,7 @@ async function loadCustomers(page) {
     });
     setCustomerEmptyState(false);
     setTableState(tbody, "Loading...", 7);
+    updateCustomerActionVisibility();
     try {
         const res = await fetch(API + "/customer?" + params, { headers: customerHeaders() });
         const data = await res.json();
@@ -434,19 +461,12 @@ async function loadCustomers(page) {
             const action = document.createElement("td");
             action.className = "customer-edit-action user-actions-cell";
             if (c.is_deleted) {
-                if (canRestoreCustomers()) {
-                    action.append(createCustomerActionButton("Restore", "approve", "restore", () => confirmCustomerAction(c, "restore")));
-                }
+                action.append(createCustomerActionButton("Restore", "approve", "restore", () => confirmCustomerAction(c, "restore")));
             } else {
-                if (canUseCustomerRight("customer_edit")) {
-                    action.append(createCustomerActionButton("Edit ✎", "", "edit", () => openCustomerModal(c)));
-                }
-                if (canUseCustomerRight("customer_delete")) {
-                    action.append(createCustomerActionButton("Delete", "disapprove", "delete", () => confirmCustomerAction(c, "delete")));
-                }
-            }
-            if (!action.childElementCount) {
-                action.classList.add("hidden");
+                action.append(
+                    createCustomerActionButton("Edit ✎", "", "edit", () => openCustomerModal(c)),
+                    createCustomerActionButton("Delete", "disapprove", "delete", () => confirmCustomerAction(c, "delete"))
+                );
             }
             tr.append(
                 createUserCell(c.custno), createUserCell(c.custname),
@@ -605,6 +625,7 @@ async function loadProducts(page) {
     });
     setProductEmptyState(false);
     setTableState(tbody, "Loading...", 7);
+    updateProductActionVisibility();
     try {
         const response = await fetch(API + "/product?" + params, {
             headers: { Authorization: "Bearer " + sessionStorage.getItem("access_token") }
@@ -634,6 +655,21 @@ async function loadProducts(page) {
 
         tbody.replaceChildren(...data.rows.map(product => {
             const row = document.createElement("tr");
+            const action = document.createElement("td");
+            action.className = "product-edit-action user-actions-cell";
+            if (product.is_deleted) {
+                if (["admin", "superadmin"].includes(currentUserRole)) {
+                    action.append(createProductActionButton("Restore", "approve", "restore", () => confirmProductAction(product, "restore")));
+                }
+            } else {
+                if (currentUserRights.has("product_edit")) {
+                    action.append(createProductActionButton("Edit ✎", "edit", "edit", () => openProductModal(product)));
+                }
+                if (currentUserRights.has("product_delete")) {
+                    action.append(createProductActionButton("Delete", "disapprove", "delete", () => confirmProductAction(product, "delete")));
+                }
+            }
+            if (!action.childElementCount) action.classList.add("hidden");
             row.append(
                 createUserCell(product.prodcode),
                 createUserCell(product.description),
@@ -653,6 +689,124 @@ async function loadProducts(page) {
     }
 }
 
+function createProductActionButton(label, variant, action, onClick) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "user-action-btn" + (variant ? " " + variant : "");
+    button.dataset.productAction = action;
+    button.textContent = label;
+    button.addEventListener("click", onClick);
+    return button;
+}
+
+let pendingProductAction = null;
+
+function confirmProductAction(product, action) {
+    pendingProductAction = { prodcode: product.prodcode, action };
+    const isRestore = action === "restore";
+    document.getElementById("productActionTitle").textContent = isRestore ? "Restore product?" : "Delete product?";
+    document.getElementById("productActionDescription").textContent = isRestore
+        ? `${product.prodcode} - ${product.description} will become Active again.`
+        : `${product.prodcode} - ${product.description} will be marked Inactive. You can restore it later.`;
+    document.getElementById("productActionMessage").textContent = "";
+    const confirmButton = document.getElementById("confirmProductActionBtn");
+    confirmButton.textContent = isRestore ? "Restore" : "Delete";
+    confirmButton.classList.toggle("restore", isRestore);
+    confirmButton.disabled = false;
+    document.getElementById("productActionModal").classList.remove("hidden");
+}
+
+function closeProductActionModal() {
+    pendingProductAction = null;
+    document.getElementById("productActionModal").classList.add("hidden");
+}
+
+async function submitProductAction() {
+    if (!pendingProductAction) return;
+    const { prodcode, action } = pendingProductAction;
+    const button = document.getElementById("confirmProductActionBtn");
+    button.disabled = true;
+    try {
+        const isRestore = action === "restore";
+        const endpoint = API + "/product/" + encodeURIComponent(prodcode) + (isRestore ? "/restore" : "");
+        const response = await fetch(endpoint, {
+            method: isRestore ? "POST" : "DELETE",
+            headers: customerHeaders()
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            document.getElementById("productActionMessage").textContent = data.error || "Unable to update product status.";
+            return;
+        }
+        closeProductActionModal();
+        await loadProducts(productPage);
+    } catch (error) {
+        console.error("Product status update error:", error);
+        document.getElementById("productActionMessage").textContent = "Unable to connect to the server.";
+    } finally {
+        button.disabled = false;
+    }
+}
+
+function openProductModal(product) {
+    const isEditing = Boolean(product);
+    if (isEditing ? !currentUserRights.has("product_edit") : !currentUserRights.has("product_add")) return;
+    editingProdcode = isEditing ? product.prodcode : null;
+    document.getElementById("productForm").reset();
+    document.getElementById("productMessage").textContent = "";
+    document.getElementById("productModalTitle").textContent = isEditing ? "Edit Product" : "Add Product";
+    document.getElementById("productModalSubtitle").textContent = isEditing
+        ? "To edit product's details, fill out the following."
+        : "To add product, fill out the following.";
+    document.getElementById("productSubmitBtn").textContent = isEditing ? "Update edit" : "Save edit";
+    document.getElementById("productCode").readOnly = isEditing;
+    if (isEditing) {
+        document.getElementById("productCode").value = product.prodcode;
+        document.getElementById("productDescription").value = product.description || "";
+        document.getElementById("productUnit").value = product.unit || "";
+    }
+    document.getElementById("productModal").classList.remove("hidden");
+}
+
+function closeProductModal() {
+    document.getElementById("productModal").classList.add("hidden");
+    editingProdcode = null;
+}
+
+document.getElementById("productForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const isEditing = Boolean(editingProdcode);
+    const submitButton = document.getElementById("productSubmitBtn");
+    submitButton.disabled = true;
+    try {
+        const response = await fetch(API + "/product" + (isEditing ? "/" + encodeURIComponent(editingProdcode) : ""), {
+            method: isEditing ? "PUT" : "POST",
+            headers: customerHeaders(),
+            body: JSON.stringify({
+                prodcode: document.getElementById("productCode").value.trim(),
+                description: document.getElementById("productDescription").value.trim(),
+                unit: document.getElementById("productUnit").value.trim()
+            })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            document.getElementById("productMessage").textContent = data.error || "Unable to save product.";
+            return;
+        }
+        closeProductModal();
+        if (!isEditing) {
+            document.getElementById("productSearch").value = "";
+            document.getElementById("productStatus").value = "active";
+        }
+        await loadProducts(isEditing ? productPage : 1);
+    } catch (error) {
+        console.error("Save product error:", error);
+        document.getElementById("productMessage").textContent = "Unable to connect to the server.";
+    } finally {
+        submitButton.disabled = false;
+    }
+});
+
 function setProductEmptyState(isEmpty) {
     document.getElementById("productsEmptyState").classList.toggle("hidden", !isEmpty);
     document.getElementById("productsTableBody").closest("table").classList.toggle("hidden", isEmpty);
@@ -669,6 +823,18 @@ document.getElementById("productStatus").addEventListener("change", () => {
 });
 document.getElementById("productPrev").addEventListener("click", () => loadProducts(productPage - 1));
 document.getElementById("productNext").addEventListener("click", () => loadProducts(productPage + 1));
+document.getElementById("productAddBtn").addEventListener("click", () => openProductModal());
+document.getElementById("productsAddFirstBtn").addEventListener("click", () => openProductModal());
+document.getElementById("closeProductBtn").addEventListener("click", closeProductModal);
+document.getElementById("productModal").addEventListener("click", event => {
+    if (event.target === document.getElementById("productModal")) closeProductModal();
+});
+document.getElementById("confirmProductActionBtn").addEventListener("click", submitProductAction);
+document.getElementById("cancelProductActionBtn").addEventListener("click", closeProductActionModal);
+document.getElementById("closeProductActionBtn").addEventListener("click", closeProductActionModal);
+document.getElementById("productActionModal").addEventListener("click", event => {
+    if (event.target === document.getElementById("productActionModal")) closeProductActionModal();
+});
 
     // USER MANAGEMENT: small UI helpers
 
