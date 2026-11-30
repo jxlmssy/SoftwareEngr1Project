@@ -422,6 +422,19 @@
         </div>
     </div>
 
+    <div class="modal-overlay hidden price-action-overlay" id="priceActionModal">
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="priceActionTitle">
+            <button type="button" class="modal-close-btn" id="closePriceActionBtn" aria-label="Close">&times;</button>
+            <h2 class="modal-title-main" id="priceActionTitle"></h2>
+            <p class="modal-subtitle" id="priceActionDescription"></p>
+            <p class="form-message error" id="priceActionMessage" role="alert"></p>
+            <div class="customer-confirm-actions">
+                <button type="button" id="cancelPriceActionBtn">Cancel</button>
+                <button type="button" class="customer-confirm-submit" id="confirmPriceActionBtn"></button>
+            </div>
+        </div>
+    </div>
+
 <div class="modal-overlay hidden" id="customerModal">
     <div class="modal-card">
         <button type="button" class="modal-close-btn" id="closeCustomerBtn">&times;</button>

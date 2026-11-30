@@ -867,14 +867,18 @@ async function loadPriceHistory() {
                 actions.className = "price-history-actions";
                 if (price.is_deleted) {
                     if (["admin", "superadmin"].includes(currentUserRole)) {
-                        actions.append(createPriceActionButton("Restore", "restore", () => restorePrice(price.effdate)));
+                        actions.append(createPriceActionButton(
+                            "Restore",
+                            "restore",
+                            () => openPriceActionConfirmation(price, "restore")
+                        ));
                     }
                 } else {
                     if (currentUserRights.has("product_price_edit")) {
                         actions.append(createPriceActionButton("Edit ✎", "edit", () => openPriceEditor(price)));
                     }
                     if (currentUserRights.has("product_price_delete")) {
-                        actions.append(createPriceActionButton("Delete", "delete", () => deletePrice(price.effdate)));
+                        actions.append(createPriceActionButton("Delete", "delete", () => openPriceActionConfirmation(price, "delete")));
                     }
                 }
                 row.append(
@@ -997,15 +1001,42 @@ async function submitPriceEditor(event) {
     }
 }
 
-async function deletePrice(effdate) {
-    if (!currentUserRights.has("product_price_delete") ||
-        !window.confirm(`Mark the price effective ${effdate} as inactive?`)) return;
-    await changePriceStatus(effdate, "delete");
+let pendingPriceAction = null;
+
+function openPriceActionConfirmation(price, action) {
+    if (!activePriceProduct) return;
+    if (action === "delete" && !currentUserRights.has("product_price_delete")) return;
+    if (action === "restore" && !["admin", "superadmin"].includes(currentUserRole)) return;
+    pendingPriceAction = { effdate: price.effdate, unitprice: price.unitprice, action };
+    const isRestore = action === "restore";
+    document.getElementById("priceActionTitle").textContent = isRestore ? "Restore price?" : "Delete price?";
+    document.getElementById("priceActionDescription").textContent = isRestore
+        ? `The ${priceCurrency.format(Number(price.unitprice))} price effective ${price.effdate} will be restored to this product's price history.`
+        : `The ${priceCurrency.format(Number(price.unitprice))} price effective ${price.effdate} will be removed from this product's price history.`;
+    document.getElementById("priceActionMessage").textContent = "";
+    const confirmButton = document.getElementById("confirmPriceActionBtn");
+    confirmButton.textContent = isRestore ? "Restore" : "Delete";
+    confirmButton.classList.toggle("restore", isRestore);
+    confirmButton.disabled = false;
+    document.getElementById("priceActionModal").classList.remove("hidden");
 }
 
-async function restorePrice(effdate) {
-    if (!["admin", "superadmin"].includes(currentUserRole)) return;
-    await changePriceStatus(effdate, "restore");
+function closePriceActionConfirmation() {
+    pendingPriceAction = null;
+    document.getElementById("priceActionModal").classList.add("hidden");
+}
+
+async function submitPriceAction() {
+    if (!pendingPriceAction || !activePriceProduct) return;
+    const { effdate, action } = pendingPriceAction;
+    const confirmButton = document.getElementById("confirmPriceActionBtn");
+    confirmButton.disabled = true;
+    try {
+        const succeeded = await changePriceStatus(effdate, action);
+        if (succeeded) closePriceActionConfirmation();
+    } finally {
+        confirmButton.disabled = false;
+    }
 }
 
 async function changePriceStatus(effdate, action) {
@@ -1019,14 +1050,16 @@ async function changePriceStatus(effdate, action) {
         });
         const data = await response.json();
         if (!response.ok) {
-            document.getElementById("priceHistoryMessage").textContent = data.error || "Unable to update price.";
-            return;
+            document.getElementById("priceActionMessage").textContent = data.error || "Unable to update price.";
+            return false;
         }
         await loadPriceHistory();
         await loadProducts(productPage);
+        return true;
     } catch (error) {
         console.error("Update price status error:", error);
-        document.getElementById("priceHistoryMessage").textContent = "Unable to connect to the server.";
+        document.getElementById("priceActionMessage").textContent = "Unable to connect to the server.";
+        return false;
     }
 }
 
@@ -1106,6 +1139,12 @@ document.getElementById("priceEditorModal").addEventListener("click", event => {
     if (event.target === document.getElementById("priceEditorModal")) closePriceEditor();
 });
 document.getElementById("priceEditorForm").addEventListener("submit", submitPriceEditor);
+document.getElementById("confirmPriceActionBtn").addEventListener("click", submitPriceAction);
+document.getElementById("cancelPriceActionBtn").addEventListener("click", closePriceActionConfirmation);
+document.getElementById("closePriceActionBtn").addEventListener("click", closePriceActionConfirmation);
+document.getElementById("priceActionModal").addEventListener("click", event => {
+    if (event.target === document.getElementById("priceActionModal")) closePriceActionConfirmation();
+});
 
     // USER MANAGEMENT: small UI helpers
 
