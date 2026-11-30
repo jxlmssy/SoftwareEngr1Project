@@ -84,7 +84,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // Pairs of (input id, error element id), used for bulk validation/clearing
     const signInFields = [{ input: "signInEmail", error: "signInEmailError" }, { input: "signInPassword", error: "signInPasswordError" }];
-    const registerFields = [{ input: "registerUsername", error: "registerUsernameError" }, { input: "registerEmail", error: "registerEmailError" }, { input: "registerPassword", error: "registerPasswordError" }, { input: "confirmPassword", error: "confirmPasswordError" }];
+    const registerFields = [{ input: "registerEmail", error: "registerEmailError" }, { input: "registerPassword", error: "registerPasswordError" }, { input: "confirmPassword", error: "confirmPasswordError" }];
     const resetFields = [{ input: "resetEmail", error: "resetEmailError" }, { input: "resetCode", error: "resetCodeError" }, { input: "newPassword", error: "newPasswordError" }, { input: "confirmNewPassword", error: "confirmNewPasswordError" }];
 
    
@@ -256,36 +256,33 @@ document.addEventListener("DOMContentLoaded", function () {
  
     // MODULE ACCESS (which sidebar modules a user may see)
 
-    // Admins/superadmins see every module. Regular users only see modules
-    // listed in their profile (/me -> modules). Elements carry a
-async function applyModuleAccess(role, userDetails) {
+    // All roles only see modules listed in their profile (/me -> modules).
+    // Elements carry a
+async function applyModuleAccess(userDetails) {
     const requestId = ++moduleAccessRequest;
-    const isAdmin = ["admin", "superadmin"].includes(role);
-    let modules = [];
-    if (!isAdmin) {
-        document.querySelectorAll("[data-module-access]").forEach(el => el.classList.add("hidden"));
-    }
+    document.querySelectorAll("[data-module-access]").forEach(el => el.classList.add("hidden"));
     const me = userDetails || await fetchMe();
     if (requestId !== moduleAccessRequest) return currentUserModules.has(1);
-    modules = isAdmin ? [1, 2, 3, 4, 5] : (me && me.modules) || [];
+    const modules = (me && me.modules) || [];
     const permissions = (me && Array.isArray(me.permissions)) ? me.permissions : [];
     const allowed = new Set(modules.map(Number));
     currentUserRights = new Set(permissions);
     currentUserModules = allowed;
     document.querySelectorAll("[data-module-access]").forEach(el => {
-        el.classList.toggle("hidden", !(isAdmin || allowed.has(Number(el.dataset.moduleAccess))));
+        el.classList.toggle("hidden", !allowed.has(Number(el.dataset.moduleAccess)));
     });
     updateCustomerActionVisibility();
     updateProductActionVisibility();
-    return isAdmin || allowed.has(1);
+    return allowed.has(1);
 }
 
 function canUseCustomerRight(right) {
-    return currentUserRights.has(right);
+    return currentUserModules.has(1) && currentUserRights.has(right);
 }
 
 function canRestoreCustomers() {
-    return ["admin", "superadmin"].includes(currentUserRole);
+    return currentUserModules.has(1) &&
+        ["admin", "superadmin"].includes(currentUserRole);
 }
 
 function updateCustomerActionVisibility() {
@@ -311,12 +308,16 @@ function updateCustomerActionVisibility() {
 }
 
 function updateProductActionVisibility() {
-    const canAdd = currentUserRights.has("product_add");
-    const canEdit = currentUserRights.has("product_edit");
-    const canDelete = currentUserRights.has("product_delete");
-    const canRestore = ["admin", "superadmin"].includes(currentUserRole);
-    const canManagePrices = canRestore || currentUserRights.has("product_price_add") ||
-        currentUserRights.has("product_price_edit") || currentUserRights.has("product_price_delete");
+    const hasProductAccess = currentUserModules.has(2);
+    const canAdd = hasProductAccess && currentUserRights.has("product_add");
+    const canEdit = hasProductAccess && currentUserRights.has("product_edit");
+    const canDelete = hasProductAccess && currentUserRights.has("product_delete");
+    const canRestore = hasProductAccess &&
+        ["admin", "superadmin"].includes(currentUserRole);
+    const canManagePrices = hasProductAccess && (canRestore ||
+        currentUserRights.has("product_price_add") ||
+        currentUserRights.has("product_price_edit") ||
+        currentUserRights.has("product_price_delete"));
     document.getElementById("productAddBtn").classList.toggle("hidden", !canAdd);
     document.getElementById("productsAddFirstBtn").classList.toggle("hidden", !canAdd);
     const actions = document.getElementById("productsTableBody").querySelectorAll(".product-edit-action");
@@ -364,7 +365,7 @@ function updateProductActionVisibility() {
         administrationLabel.classList.toggle("hidden", !canManageUsers);
         // Hide nav buttons for pages this role may not view (module-gated ones are handled below)
          document.querySelectorAll("[data-dashboard-page]:not([data-module-access])").forEach(b => b.classList.toggle("hidden", !canViewPage(b.dataset.dashboardPage)));
-        await applyModuleAccess(currentUserRole, userDetails);
+        await applyModuleAccess(userDetails);
         document.getElementById("bannerUserName").textContent = userName.split(" ")[0]; // first name in welcome banner
         closeModal();
         landingView.classList.add("hidden");
@@ -376,42 +377,25 @@ function updateProductActionVisibility() {
     // roles: null = everyone; otherwise only the listed roles.
  const PAGES = {
     dashboard: { title: "Dashboard",       roles: null },
-    customers: { title: "Customers",       roles: null },
-    products:  { title: "Products",        roles: null },
-    hr:        { title: "Human Resources", roles: null },
-    sales:     { title: "Sales",           roles: null },
-    reports:   { title: "Reports",         roles: null },
+    customers: { title: "Customers",       roles: null, module: 1 },
+    products:  { title: "Products",        roles: null, module: 2 },
+    hr:        { title: "Human Resources", roles: null, module: 3 },
+    sales:     { title: "Sales",           roles: null, module: 4 },
+    reports:   { title: "Reports",         roles: null, module: 5 },
     users:     { title: "User Management", roles: ["admin", "superadmin"] }
     };
 
-    // True if the current role is allowed to open the given page
+    // True if the current role and module permissions allow opening the page
     function canViewPage(page) {
         const p = PAGES[page];
-        return Boolean(p) && (!p.roles || p.roles.includes(currentUserRole));
+        return Boolean(p) &&
+            (!p.roles || p.roles.includes(currentUserRole)) &&
+            (p.module === undefined || currentUserModules.has(p.module));
     }
 
-    // Show one dashboard page and refresh Customer access before loading its rows.
-    let dashboardPageRequest = 0;
-    async function showDashboardPage(page) {
-        const requestId = ++dashboardPageRequest;
-        if (page === "customers") {
-            customerEl("customersView").classList.add("hidden");
-            try {
-                const canViewCustomers = await applyModuleAccess(currentUserRole);
-                if (requestId !== dashboardPageRequest) return;
-                if (!canViewCustomers) page = "dashboard";
-                else updateCustomerActionVisibility();
-            } catch (error) {
-                if (requestId !== dashboardPageRequest) return;
-                console.error("Refresh customer permissions error:", error);
-                currentUserRights = new Set();
-                currentUserModules = new Set();
-                updateCustomerActionVisibility();
-                page = "dashboard";
-            }
-        }
-        if (page === "customers" && !currentUserModules.has(1)) page = "dashboard";
-       if (!canViewPage(page)) page = "dashboard"; // fall back if not permitted
+    // Use the permissions loaded at login; do not delay navigation with a refresh request.
+    function showDashboardPage(page) {
+        if (!canViewPage(page)) page = "dashboard"; // fall back if not permitted
         document.querySelectorAll("[data-page-view]").forEach(el =>
             el.classList.toggle("hidden", el.dataset.pageView !== page));
         document.querySelector(".dash-page-title").textContent = PAGES[page].title;
@@ -669,16 +653,16 @@ async function loadProducts(page) {
                     action.append(createProductActionButton("Restore", "approve", "restore", () => confirmProductAction(product, "restore")));
                 }
             } else {
-                if (["admin", "superadmin"].includes(currentUserRole) ||
+                if (currentUserModules.has(2) && (["admin", "superadmin"].includes(currentUserRole) ||
                     currentUserRights.has("product_price_add") ||
                     currentUserRights.has("product_price_edit") ||
-                    currentUserRights.has("product_price_delete")) {
+                    currentUserRights.has("product_price_delete"))) {
                     action.append(createProductActionButton("Prices", "", "prices", () => openPriceHistory(product)));
                 }
-                if (currentUserRights.has("product_edit")) {
+                if (currentUserModules.has(2) && currentUserRights.has("product_edit")) {
                     action.append(createProductActionButton("Edit ✎", "edit", "edit", () => openProductModal(product)));
                 }
-                if (currentUserRights.has("product_delete")) {
+                if (currentUserModules.has(2) && currentUserRights.has("product_delete")) {
                     action.append(createProductActionButton("Delete", "disapprove", "delete", () => confirmProductAction(product, "delete")));
                 }
             }
@@ -763,7 +747,8 @@ async function submitProductAction() {
 
 function openProductModal(product) {
     const isEditing = Boolean(product);
-    if (isEditing ? !currentUserRights.has("product_edit") : !currentUserRights.has("product_add")) return;
+    if (!currentUserModules.has(2) ||
+        (isEditing ? !currentUserRights.has("product_edit") : !currentUserRights.has("product_add"))) return;
     editingProdcode = isEditing ? product.prodcode : null;
     document.getElementById("productForm").reset();
     document.getElementById("productMessage").textContent = "";
@@ -793,9 +778,10 @@ let priceHistoryRequest = 0;
 const priceCurrency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
 function openPriceHistory(product) {
-    const hasPriceAccess = ["admin", "superadmin"].includes(currentUserRole) ||
+    const hasPriceAccess = currentUserModules.has(2) &&
+        (["admin", "superadmin"].includes(currentUserRole) ||
         ["product_price_add", "product_price_edit", "product_price_delete"]
-            .some(right => currentUserRights.has(right));
+            .some(right => currentUserRights.has(right)));
     if (!hasPriceAccess || product.is_deleted) return;
     activePriceProduct = product;
     activePriceStatus = "active";
@@ -940,12 +926,13 @@ function updatePriceActionVisibility() {
     );
     document.getElementById("addPriceBtn").classList.toggle(
         "hidden",
-        !currentUserRights.has("product_price_add")
+        !currentUserModules.has(2) || !currentUserRights.has("product_price_add")
     );
 }
 
 function openPriceEditor(price) {
-    if (price ? !currentUserRights.has("product_price_edit") : !currentUserRights.has("product_price_add")) return;
+    if (!currentUserModules.has(2) ||
+        (price ? !currentUserRights.has("product_price_edit") : !currentUserRights.has("product_price_add"))) return;
     if (!activePriceProduct) return;
     editingPriceDate = price ? price.effdate : null;
     document.getElementById("priceEditorTitle").textContent = price ? "Edit Price" : "Add Price";
@@ -1004,7 +991,7 @@ async function submitPriceEditor(event) {
 let pendingPriceAction = null;
 
 function openPriceActionConfirmation(price, action) {
-    if (!activePriceProduct) return;
+    if (!currentUserModules.has(2) || !activePriceProduct) return;
     if (action === "delete" && !currentUserRights.has("product_price_delete")) return;
     if (action === "restore" && !["admin", "superadmin"].includes(currentUserRole)) return;
     pendingPriceAction = { effdate: price.effdate, unitprice: price.unitprice, action };
@@ -1885,7 +1872,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     // REGISTER FORM 
     const registerMessage = document.getElementById("registerMessage");
 
-    // Validates username, email, password and confirmation, then calls /register.
+    // Validates email, password and confirmation, then calls /register.
     // New accounts typically wait for admin approval before they can log in.
     document.getElementById("registerForm").addEventListener("submit", async e => {
         e.preventDefault();
@@ -1894,19 +1881,11 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         registerMessage.textContent = "";
         registerMessage.className = "form-message";
 
-        const user = document.getElementById("registerUsername").value.trim();
         const email = document.getElementById("registerEmail").value.trim();
         const pwd = document.getElementById("registerPassword").value;
         const cpwd = document.getElementById("confirmPassword").value;
 
         let valid = true;
-
-        if (!user || user.length < 3) {
-            setFieldError("registerUsername", "registerUsernameError", "Min 3 characters required.");
-            valid = false;
-        } else {
-            setFieldValid("registerUsername", "registerUsernameError");
-        }
 
         if (!isValidEmail(email)) {
             setFieldError("registerEmail", "registerEmailError", "Enter a valid email.");
@@ -1932,7 +1911,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         if (!valid) return;
 
         try {
-            const r = await post("/register", { username: user, email: email, password: pwd });
+            const r = await post("/register", { email: email, password: pwd });
 
             if (!r.ok) {
                 registerMessage.textContent = r.data.error || "Registration failed.";
@@ -2209,6 +2188,15 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             .querySelectorAll("input[type=checkbox]")
             .forEach(cb => (cb.checked = on));
     });
+
+    grid.addEventListener("change", e => {
+        const rightCheckbox = e.target.closest('input[type="checkbox"][data-section]');
+        if (!rightCheckbox || !rightCheckbox.checked) return;
+        const moduleCheckbox = grid.querySelector(
+            `input.module-visible[data-module="${rightCheckbox.dataset.section}"]`
+        );
+        if (moduleCheckbox) moduleCheckbox.checked = true;
+    });
  
 
 // Collect checked rights as [{ module_id, right_id }] for saving.
@@ -2249,9 +2237,9 @@ function setModules(ids) {
 }
 
 // Tick the right checkboxes that match the user's saved permissions
-// (first clears everything, then checks by right_id)
+// (first clears individual rights, then checks by right_id)
 function setRights(permissions) {
-    grid.querySelectorAll('input[type="checkbox"]')
+    grid.querySelectorAll('input[type="checkbox"][data-section]')
         .forEach(cb => {
             cb.checked = false;
         });
@@ -2267,6 +2255,11 @@ function setRights(permissions) {
 
             cb.checked = rightId !== undefined &&
                 selectedRightIds.has(Number(rightId));
+            if (cb.checked) {
+                grid.querySelector(
+                    `input.module-visible[data-module="${cb.dataset.section}"]`
+                ).checked = true;
+            }
         });
 }
 
@@ -2340,8 +2333,8 @@ async function openRightsModal(userId, userName) {
         }
         // Ignore the result if the admin already opened a different user's modal
         if (currentUserId === userId) {
+            setModules(data.modules);
             setRights(data.permissions);
-            setModules(data.modules); 
         }
     } catch (error) {
         console.error("Load rights error:", error);
@@ -2393,7 +2386,7 @@ async function openRightsModal(userId, userName) {
             }
             showMessage(data.message || "Rights saved.", false);
             if (currentUserId === sessionStorage.getItem("user_id")) {
-                await applyModuleAccess(currentUserRole);
+                await applyModuleAccess();
             }
             setTimeout(closeRightsModal, 700);
         } catch (err) {
