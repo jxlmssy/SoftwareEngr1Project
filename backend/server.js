@@ -143,12 +143,17 @@ function requirePendingUser(req, res, next) {
 
 const ALL_MODULES = [1, 2, 3, 4, 5];
  
-// Returns the module ids a user may see. Admins/superadmins get all of them;
-// regular users get the list saved in app_metadata.modules (sanitised to valid numbers).
-function allowedModules(authUser, profile) {
-    if (["admin", "superadmin"].includes(profile.role)) return ALL_MODULES;
-    const m = authUser && authUser.app_metadata && authUser.app_metadata.modules;
-    return Array.isArray(m) ? m.map(Number).filter(n => ALL_MODULES.includes(n)) : [];
+// Returns visible modules from explicit module grants and saved individual rights.
+function allowedModules(authUser) {
+    const metadata = authUser && authUser.app_metadata || {};
+    const modules = Array.isArray(metadata.modules) ? metadata.modules : [];
+    const permissions = Array.isArray(metadata.permissions)
+        ? metadata.permissions.filter(permission => permission && typeof permission === "object")
+        : [];
+    return [...new Set([
+        ...modules.map(Number),
+        ...permissions.map(permission => Number(permission.module_id))
+    ].filter(moduleId => ALL_MODULES.includes(moduleId)))];
 }
 
 async function allowedRights(authUser) {
@@ -179,7 +184,7 @@ function requireModule(moduleId) {
         const authUser = await loadCurrentAuthUser(req, res);
         if (!authUser) return;
         req.user = authUser;
-        if (!allowedModules(authUser, req.profile).includes(moduleId)) {
+        if (!allowedModules(authUser).includes(moduleId)) {
             return res.status(403).json({ error: "You do not have access to this module." });
         }
         next();
@@ -195,7 +200,7 @@ function requireRight(moduleId, rightName) {
         const authUser = await loadCurrentAuthUser(req, res);
         if (!authUser) return;
         req.user = authUser;
-        if (!allowedModules(authUser, req.profile).includes(moduleId)) {
+        if (!allowedModules(authUser).includes(moduleId)) {
             return res.status(403).json({ error: "You do not have access to this module." });
         }
         const { data, error } = await admin.from("rights_catalogue").select("right_id")
@@ -294,7 +299,7 @@ app.post("/api/login", async (req, res) => {
                 id: result.profile.id,
                 email: result.profile.email,
                 role: result.profile.role,
-                modules: allowedModules(currentAuthData.user, result.profile),
+                modules: allowedModules(currentAuthData.user),
                 permissions
             }
         });
@@ -428,7 +433,7 @@ app.get("/api/me", requireAuth, async (req, res) => {
         res.json({
             user: {
                 ...req.profile,
-                modules: allowedModules(authUser, req.profile),
+                modules: allowedModules(authUser),
                 permissions
             }
         });
@@ -590,7 +595,7 @@ app.get("/api/admin/users/:id/rights", requireAuth, requirePasswordSet, requireA
             authData.user.app_metadata?.permissions || [];
         res.json({
             permissions: savedPermissions,
-            modules: authData.user.app_metadata?.modules || []
+            modules: allowedModules(authData.user)
         });
     } catch (error) {
         console.error("Load rights error:", error);
@@ -604,8 +609,8 @@ app.get("/api/admin/users/:id/rights", requireAuth, requirePasswordSet, requireA
 // Save a user's rights. Validates every { module_id, right_id } pair:
 //  - the module must be 1-5
 //  - the right must exist in rights_catalogue
-// Duplicates are dropped. The visible modules saved are the modules of the
-// chosen rights plus any extra modules sent in req.body.modules.
+// Duplicates are dropped. Modules are visible when explicitly selected or
+// when at least one right in that module is granted.
 app.put("/api/admin/users/:id/rights", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
         try {
             const userId = req.params.id;
@@ -685,12 +690,15 @@ app.put("/api/admin/users/:id/rights", requireAuth, requirePasswordSet, requireA
             const existingMetadata =
                 authData.user.app_metadata || {};
  
-            // Modules explicitly ticked as visible (even with no individual rights)
-            const extraModules = Array.isArray(req.body.modules)
+            // A granted right also grants visibility to its module.
+            const explicitlyVisibleModules = Array.isArray(req.body.modules)
                 ? req.body.modules.map(Number).filter(n => modulePrefixes[n])
                 : [];
             const savedModules = [
-                ...new Set([...savedPermissions.map(p => p.module_id), ...extraModules])
+                ...new Set([
+                    ...savedPermissions.map(permission => permission.module_id),
+                    ...explicitlyVisibleModules
+                ])
             ];
             const { error: updateError } =
                 await admin.auth.admin.updateUserById(userId, {
@@ -714,8 +722,6 @@ app.put("/api/admin/users/:id/rights", requireAuth, requirePasswordSet, requireA
     }
 );
  
-
-
 // ADMIN: ACCOUNT STATUS ACTIONS
 
 // Approve a pending account: marks it approved and active
@@ -872,7 +878,7 @@ app.get("/api/product", requireAuth, requirePasswordSet, requireModule(2), async
     const from = (page - 1) * pageSize;
     const [productsResult, productCountResult] = await Promise.all([
         query.order("prodcode").range(from, from + pageSize - 1),
-        admin.from("product").select("prodcode", { count: "exact", head: true })
+        admin.from("product_active").select("prodcode", { count: "exact", head: true })
     ]);
     const { data: products, count, error: productError } = productsResult;
     if (productError) {
@@ -885,7 +891,7 @@ app.get("/api/product", requireAuth, requirePasswordSet, requireModule(2), async
     }
     if (!products.length) return res.json({ rows: [], total: count, productCount: productCountResult.count, page, pageSize });
 
-    const { data: prices, error: priceError } = await admin.from("pricehist")
+    const { data: prices, error: priceError } = await admin.from("pricehist_active")
         .select("prodcode, effdate, unitprice")
         .in("prodcode", products.map(product => product.prodcode))
         .eq("is_deleted", false)
@@ -923,13 +929,14 @@ const parseUnitPrice = value => {
     const amount = Number(text);
     return Number.isFinite(amount) && amount > 0 && amount <= 99999999.99 ? amount : null;
 };
-
+// Implement product price history API with status filter. 
+// Only users with module 2 access can view price history.
 app.get("/api/product/:prodcode/prices", requireAuth, requirePasswordSet, requireModule(2), async (req, res) => {
     const status = String(req.query.status || "active");
     if (!["active", "inactive", "all"].includes(status)) {
         return res.status(400).json({ error: "Status must be active, inactive, or all." });
     }
-    const { data: product, error: productError } = await admin.from("product")
+    const { data: product, error: productError } = await admin.from("product_active")
         .select("prodcode").eq("prodcode", req.params.prodcode).maybeSingle();
     if (productError) {
         console.error("Verify product for price history error:", productError);
@@ -943,11 +950,11 @@ app.get("/api/product/:prodcode/prices", requireAuth, requirePasswordSet, requir
     if (status === "active") rowsQuery = rowsQuery.eq("is_deleted", false);
     if (status === "inactive") rowsQuery = rowsQuery.eq("is_deleted", true);
 
-    const activeCountQuery = admin.from("pricehist").select("effdate", { count: "exact", head: true })
+    const activeCountQuery = admin.from("pricehist_active").select("effdate", { count: "exact", head: true })
         .eq("prodcode", req.params.prodcode).eq("is_deleted", false);
-    const inactiveCountQuery = admin.from("pricehist").select("effdate", { count: "exact", head: true })
+    const inactiveCountQuery = admin.from("pricehist_active").select("effdate", { count: "exact", head: true })
         .eq("prodcode", req.params.prodcode).eq("is_deleted", true);
-    const allCountQuery = admin.from("pricehist").select("effdate", { count: "exact", head: true })
+    const allCountQuery = admin.from("pricehist_active").select("effdate", { count: "exact", head: true })
         .eq("prodcode", req.params.prodcode);
 
     const [rowsResult, activeResult, inactiveResult, allResult] = await Promise.all([

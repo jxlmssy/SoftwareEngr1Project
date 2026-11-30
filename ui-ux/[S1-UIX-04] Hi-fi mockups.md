@@ -12,7 +12,7 @@ Hi-fi mockups for Login, Register, Main Page (Dashboard), User Management, Edit/
 | # | Screen | Purpose |
 |---|--------|---------|
 | 1 | Login (modal) | Sign in with email/username + password, or Continue with Google. Links to Register and Forgot password. |
-| 2 | Register (modal) | Create an account: username, email, password, confirm password, or Continue with Google. |
+| 2 | Register (modal) | Create an account: email, password, confirm password, or Continue with Google. |
 | 3 | Main page (Dashboard) | Welcome banner and four stat cards: Total Customers, Total Revenue, Products, Open orders. |
 | 4 | User Management | Table of users with role/status pills and per-row actions. Admin/Superadmin only. |
 | 5 | Edit User's Account (modal) | Edit first name, last name, email, role, status. |
@@ -71,7 +71,7 @@ Roles: Superadmin, Admin, User. Statuses: Active, Pending, Blocked, Disapproved.
 
 **Login:** both fields required.
 
-**Register:** username min 3 characters; valid email; password min 8 characters; confirm password must match.
+**Register:** valid email; password min 8 characters; confirm password must match.
 
 **Forgot password flow:** email → 8-digit code → new password (min 8, must match) → back to login.
 

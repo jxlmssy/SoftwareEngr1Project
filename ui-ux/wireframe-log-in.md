@@ -28,7 +28,6 @@ This document outlines the core wireframes and structural user interface specifi
 	**2. Register Screen (Sign up)**
 	- **Header:** Title "Sign up", helper text "Fill out the fields to create your account.", and an x close button.   
 	- **Input Fields:** 
-		- Username (Placeholder: "Choose username")   
 		- Email Address (Placeholder: "Enter email")   
 		- Password with "Show" toggle (Placeholder: "Create password")   
 		- Confirm Password with "Show" toggle (Placeholder: "Re-enter password")   	
