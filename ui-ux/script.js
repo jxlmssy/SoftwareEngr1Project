@@ -24,9 +24,13 @@ document.addEventListener("DOMContentLoaded", function () {
     const userManagementFeedback = document.getElementById("userManagementFeedback");
     const addUserModal = document.getElementById("addUserModal");
     const editUserModal = document.getElementById("editUserModal");
+    const customerEl = id => document.getElementById(id);
 
     // Dashboard state 
     let currentUserRole = "user";   // "user" | "admin" | "superadmin"
+    let currentUserRights = new Set();
+    let currentUserModules = new Set();
+    let moduleAccessRequest = 0;
     let usersLoaded = false;        // true once the users table has been fetched (avoids refetching)
     let usersById = new Map();      // lookup of users by id, used by the Edit/Rights buttons
 
@@ -122,7 +126,10 @@ document.addEventListener("DOMContentLoaded", function () {
         let token = sessionStorage.getItem("access_token");
         if (!token) return null;
 
-        let res = await fetch(API + "/me", { headers: { Authorization: "Bearer " + token } });
+        let res = await fetch(API + "/me", {
+            headers: { Authorization: "Bearer " + token },
+            cache: "no-store"
+        });
 
         if (res.status === 401) {
             const refresh = sessionStorage.getItem("refresh_token");
@@ -131,7 +138,10 @@ document.addEventListener("DOMContentLoaded", function () {
             if (!r.ok) return null;
             saveSession(r.data);
             token = r.data.access_token;
-            res = await fetch(API + "/me", { headers: { Authorization: "Bearer " + token } });
+            res = await fetch(API + "/me", {
+                headers: { Authorization: "Bearer " + token },
+                cache: "no-store"
+            });
         }
 
         if (!res.ok) return null;
@@ -248,17 +258,64 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // Admins/superadmins see every module. Regular users only see modules
     // listed in their profile (/me -> modules). Elements carry a
-async function applyModuleAccess(role) {
+async function applyModuleAccess(role, userDetails) {
+    const requestId = ++moduleAccessRequest;
     const isAdmin = ["admin", "superadmin"].includes(role);
     let modules = [];
     if (!isAdmin) {
-        const me = await fetchMe();
-        modules = (me && me.modules) || [];
-
+        document.querySelectorAll("[data-module-access]").forEach(el => el.classList.add("hidden"));
     }
+    const me = userDetails || await fetchMe();
+    if (requestId !== moduleAccessRequest) return currentUserModules.has(1);
+    modules = isAdmin ? [1, 2, 3, 4, 5] : (me && me.modules) || [];
+    const permissions = (me && Array.isArray(me.permissions)) ? me.permissions : [];
     const allowed = new Set(modules.map(Number));
+    currentUserRights = new Set(permissions);
+    currentUserModules = allowed;
     document.querySelectorAll("[data-module-access]").forEach(el => {
         el.classList.toggle("hidden", !(isAdmin || allowed.has(Number(el.dataset.moduleAccess))));
+    });
+    updateCustomerActionVisibility();
+    updateProductActionVisibility();
+    return isAdmin || allowed.has(1);
+}
+
+function canUseCustomerRight(right) {
+    return currentUserRights.has(right);
+}
+
+function canRestoreCustomers() {
+    return ["admin", "superadmin"].includes(currentUserRole);
+}
+
+function updateCustomerActionVisibility() {
+    customerEl("addCustomerBtn").classList.toggle("hidden", !canUseCustomerRight("customer_add"));
+    customerEl("addFirstCustomerBtn").classList.toggle("hidden", !canUseCustomerRight("customer_add"));
+    const canSeeActions = canUseCustomerRight("customer_edit") ||
+        canUseCustomerRight("customer_delete") || canRestoreCustomers();
+    customerEl("customerActionHeader").classList.toggle("hidden", !canSeeActions);
+    customerEl("customersTableBody").querySelectorAll(".customer-edit-action").forEach(action => {
+        action.querySelectorAll("[data-customer-action]").forEach(button => {
+            const actionType = button.dataset.customerAction;
+            const allowed = actionType === "edit"
+                ? canUseCustomerRight("customer_edit")
+                : actionType === "delete"
+                    ? canUseCustomerRight("customer_delete")
+                    : canRestoreCustomers();
+            button.classList.toggle("hidden", !allowed);
+        });
+        action.classList.toggle("hidden", !action.querySelector("[data-customer-action]:not(.hidden)"));
+    });
+}
+
+function updateProductActionVisibility() {
+    const canAdd = currentUserRights.has("product_add");
+    const canEdit = currentUserRights.has("product_edit");
+    document.getElementById("productAddBtn").classList.toggle("hidden", !canAdd);
+    document.getElementById("productsAddFirstBtn").classList.toggle("hidden", !canAdd);
+    document.getElementById("productActionHeader").classList.toggle("hidden", !canEdit);
+    document.getElementById("productsTableBody").querySelectorAll(".product-edit-action").forEach(action => {
+        action.classList.toggle("hidden", !canEdit);
     });
 }
 
@@ -267,12 +324,15 @@ async function applyModuleAccess(role) {
     // Switch from the landing page to the dashboard after a successful login:
     // sets the user's name/role badge, shows or hides admin-only items,
     // applies module access, and swaps the visible view.
-    function navigateToDashboard(name, role, modules) {
+    async function navigateToDashboard(name, role, userDetails) {
         const userName = name || "User";
         // Normalise the role; anything unknown becomes plain "user"
         currentUserRole = ["admin", "superadmin"].includes(String(role || "").toLowerCase())
             ? String(role).toLowerCase()
             : "user";
+        currentUserRights = new Set();
+        currentUserModules = new Set();
+        moduleAccessRequest += 1;
             resetDashboardState();
         document.getElementById("dashUserName").textContent = userName;
         const roleBadge = document.getElementById("dashUserRole");
@@ -286,7 +346,7 @@ async function applyModuleAccess(role) {
         administrationLabel.classList.toggle("hidden", !canManageUsers);
         // Hide nav buttons for pages this role may not view (module-gated ones are handled below)
          document.querySelectorAll("[data-dashboard-page]:not([data-module-access])").forEach(b => b.classList.toggle("hidden", !canViewPage(b.dataset.dashboardPage)));
-        applyModuleAccess(currentUserRole); 
+        await applyModuleAccess(currentUserRole, userDetails);
         document.getElementById("bannerUserName").textContent = userName.split(" ")[0]; // first name in welcome banner
         closeModal();
         landingView.classList.add("hidden");
@@ -314,7 +374,21 @@ async function applyModuleAccess(role) {
 
     // Show one dashboard page and hide the others; update the title and the
     // active sidebar button; lazily load data the first time a page is opened.
-    function showDashboardPage(page) {
+    function showDashboardPage(page, customerAccessChecked) {
+       if (page === "customers" && !customerAccessChecked) {
+            customerEl("customersView").classList.add("hidden");
+            applyModuleAccess(currentUserRole).then(canViewCustomers => {
+                showDashboardPage(canViewCustomers ? "customers" : "dashboard", true);
+            }).catch(error => {
+                console.error("Refresh customer permissions error:", error);
+                currentUserRights = new Set();
+                currentUserModules = new Set();
+                updateCustomerActionVisibility();
+                showDashboardPage("dashboard", true);
+            });
+            return;
+        }
+        if (page === "customers" && !currentUserModules.has(1)) page = "dashboard";
        if (!canViewPage(page)) page = "dashboard"; // fall back if not permitted
         document.querySelectorAll("[data-page-view]").forEach(el =>
             el.classList.toggle("hidden", el.dataset.pageView !== page));
@@ -322,8 +396,367 @@ async function applyModuleAccess(role) {
         document.querySelectorAll("[data-dashboard-page]").forEach(b =>
             b.classList.toggle("active", b.dataset.dashboardPage === page));
         if (page === "users" && !usersLoaded) loadUsers();
-        if (TABLE_PAGES[page] && !tablePagesLoaded[page]) loadTablePage(page);
+        if (page === "products") loadProducts(1);
+        else if (TABLE_PAGES[page] && !tablePagesLoaded[page]) loadTablePage(page);
+
+        if (page === "customers") loadCustomers(1);
     }
+
+    let customerPage = 1, customerTimer, customerRequest = 0, editingCustno = null;
+    let productPage = 1, productTimer, productRequest = 0, editingProdcode = null;
+const customerHeaders = () => ({
+    "Content-Type": "application/json",
+    Authorization: "Bearer " + sessionStorage.getItem("access_token")
+});
+
+async function loadCustomers(page) {
+    const requestNo = ++customerRequest;
+    const tbody = customerEl("customersTableBody");
+    const params = new URLSearchParams({
+        search: customerEl("customerSearch").value.trim(),
+        status: customerEl("customerStatus").value,
+        page
+    });
+    setCustomerEmptyState(false);
+    setTableState(tbody, "Loading...", 7);
+    try {
+        const res = await fetch(API + "/customer?" + params, { headers: customerHeaders() });
+        const data = await res.json();
+        if (requestNo !== customerRequest) return;
+        if (!res.ok) return setTableState(tbody, data.error || "Unable to load data.", 7);
+
+        customerPage = data.page;
+        const pages = Math.max(Math.ceil(data.total / data.pageSize), 1);
+        customerEl("customerPageInfo").textContent = `Page ${data.page} of ${pages}`;
+        customerEl("customerPrev").disabled = data.page <= 1;
+        customerEl("customerNext").disabled = data.page >= pages;
+        if (!data.rows.length) {
+            if (page > pages && data.total > 0) return loadCustomers(pages);
+            if (!params.get("search") && data.total === 0) {
+                setCustomerEmptyState(true);
+                tbody.replaceChildren();
+                return;
+            }
+            return setTableState(tbody, "No records found.", 7);
+        }
+
+        tbody.replaceChildren(...data.rows.map(c => {
+            const tr = document.createElement("tr");
+            const action = document.createElement("td");
+            action.className = "customer-edit-action user-actions-cell";
+            if (c.is_deleted) {
+                if (canRestoreCustomers()) {
+                    action.append(createCustomerActionButton("Restore", "approve", "restore", () => confirmCustomerAction(c, "restore")));
+                }
+            } else {
+                if (canUseCustomerRight("customer_edit")) {
+                    action.append(createCustomerActionButton("Edit ✎", "", "edit", () => openCustomerModal(c)));
+                }
+                if (canUseCustomerRight("customer_delete")) {
+                    action.append(createCustomerActionButton("Delete", "disapprove", "delete", () => confirmCustomerAction(c, "delete")));
+                }
+            }
+            if (!action.childElementCount) {
+                action.classList.add("hidden");
+            }
+            tr.append(
+                createUserCell(c.custno), createUserCell(c.custname),
+                createUserCell(c.address), createUserCell(c.payterm),
+                statusCell(c.is_deleted ? "inactive" : "active"),
+                createUserCell(fmtStamp(c.stamp)), action
+            );
+            return tr;
+        }));
+        updateCustomerActionVisibility();
+    } catch (err) {
+        console.error("Load customers error:", err);
+        setTableState(tbody, "Unable to connect to the server.", 7);
+    }
+}
+
+function setCustomerEmptyState(isEmpty) {
+    customerEl("customerEmptyState").classList.toggle("hidden", !isEmpty);
+    customerEl("customersTableBody").closest("table").classList.toggle("hidden", isEmpty);
+    customerEl("customerListToolbar").classList.toggle("hidden", isEmpty);
+}
+
+function createCustomerActionButton(label, variant, action, onClick) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "user-action-btn" + (variant ? " " + variant : "");
+    button.dataset.customerAction = action;
+    button.textContent = label;
+    button.addEventListener("click", onClick);
+    return button;
+}
+
+let pendingCustomerAction = null;
+
+function confirmCustomerAction(customer, action) {
+    pendingCustomerAction = { custno: customer.custno, action };
+    const isRestore = action === "restore";
+    customerEl("customerActionTitle").textContent = isRestore ? "Restore customer?" : "Delete customer?";
+    customerEl("customerActionDescription").textContent = isRestore
+        ? `${customer.custno} - ${customer.custname} will become Active again.`
+        : `${customer.custno} - ${customer.custname} will be marked Inactive. You can restore it later.`;
+    customerEl("customerActionMessage").textContent = "";
+    const confirmButton = customerEl("confirmCustomerActionBtn");
+    confirmButton.textContent = isRestore ? "Restore" : "Delete";
+    confirmButton.classList.toggle("restore", isRestore);
+    confirmButton.disabled = false;
+    customerEl("customerActionModal").classList.remove("hidden");
+}
+
+function closeCustomerActionModal() {
+    pendingCustomerAction = null;
+    customerEl("customerActionModal").classList.add("hidden");
+}
+
+async function submitCustomerAction() {
+    if (!pendingCustomerAction) return;
+    const { custno, action } = pendingCustomerAction;
+    const button = customerEl("confirmCustomerActionBtn");
+    button.disabled = true;
+    try {
+        const isRestore = action === "restore";
+        const endpoint = API + "/customer/" + encodeURIComponent(custno) + (isRestore ? "/restore" : "");
+        const response = await fetch(endpoint, {
+            method: isRestore ? "POST" : "DELETE",
+            headers: customerHeaders()
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            customerEl("customerActionMessage").textContent = data.error || "Unable to update customer status.";
+            return;
+        }
+        closeCustomerActionModal();
+        await loadCustomers(customerPage);
+    } catch (error) {
+        console.error("Customer status update error:", error);
+        customerEl("customerActionMessage").textContent = "Unable to connect to the server.";
+    } finally {
+        button.disabled = false;
+    }
+}
+
+// No customer = Add form; with a customer = Edit form
+function openCustomerModal(c) {
+    if (c ? !canUseCustomerRight("customer_edit") : !canUseCustomerRight("customer_add")) return;
+    editingCustno = c ? c.custno : null;
+    customerEl("customerForm").reset();
+    customerEl("customerMessage").textContent = "";
+    customerEl("customerModalTitle").textContent = c ? "Edit Customer" : "Add Customer";
+    customerEl("customerModalSubtitle").textContent = c
+        ? "To edit customer's details, fill out the following."
+        : "To add customer, fill out the following.";
+    customerEl("customerSubmitBtn").textContent = c ? "Update edit" : "Save edit";
+    customerEl("custNo").readOnly = Boolean(c);
+    if (c) {
+        customerEl("custNo").value = c.custno;
+        customerEl("custName").value = c.custname || "";
+        customerEl("custAddress").value = c.address || "";
+        customerEl("custPayterm").value = c.payterm || "";
+    }
+    customerEl("customerModal").classList.remove("hidden");
+}
+
+customerEl("customerForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    const submit = customerEl("customerSubmitBtn");
+    submit.disabled = true;
+    try {
+        const res = await fetch(API + "/customer" + (editingCustno ? "/" + encodeURIComponent(editingCustno) : ""), {
+            method: editingCustno ? "PUT" : "POST",
+            headers: customerHeaders(),
+            body: JSON.stringify({
+                custno: customerEl("custNo").value,
+                custname: customerEl("custName").value,
+                address: customerEl("custAddress").value,
+                payterm: customerEl("custPayterm").value
+            })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            customerEl("customerMessage").textContent = data.error || "Unable to save.";
+            return;
+        }
+        customerEl("customerModal").classList.add("hidden");
+        loadCustomers(editingCustno ? customerPage : 1);
+    } catch (err) {
+        customerEl("customerMessage").textContent = "Unable to connect to the server.";
+    } finally {
+        submit.disabled = false;
+    }
+});
+
+customerEl("addCustomerBtn").addEventListener("click", () => openCustomerModal());
+customerEl("addFirstCustomerBtn").addEventListener("click", () => openCustomerModal());
+customerEl("closeCustomerBtn").addEventListener("click", () => customerEl("customerModal").classList.add("hidden"));
+customerEl("customerSearch").addEventListener("input", () => {
+    clearTimeout(customerTimer);
+    customerTimer = setTimeout(() => loadCustomers(1), 300);
+});
+customerEl("customerStatus").addEventListener("change", () => loadCustomers(1));
+customerEl("customerPrev").addEventListener("click", () => loadCustomers(customerPage - 1));
+customerEl("customerNext").addEventListener("click", () => loadCustomers(customerPage + 1));
+customerEl("confirmCustomerActionBtn").addEventListener("click", submitCustomerAction);
+customerEl("cancelCustomerActionBtn").addEventListener("click", closeCustomerActionModal);
+customerEl("closeCustomerActionBtn").addEventListener("click", closeCustomerActionModal);
+customerEl("customerActionModal").addEventListener("click", event => {
+    if (event.target === customerEl("customerActionModal")) closeCustomerActionModal();
+});
+
+async function loadProducts(page) {
+    const requestNo = ++productRequest;
+    const tbody = document.getElementById("productsTableBody");
+    const params = new URLSearchParams({
+        search: document.getElementById("productSearch").value.trim(),
+        status: document.getElementById("productStatus").value,
+        page
+    });
+    setProductEmptyState(false);
+    setTableState(tbody, "Loading...", 7);
+    try {
+        const response = await fetch(API + "/product?" + params, {
+            headers: { Authorization: "Bearer " + sessionStorage.getItem("access_token") }
+        });
+        const data = await response.json();
+        if (requestNo !== productRequest) return;
+        if (!response.ok) {
+            setTableState(tbody, data.error || "Unable to load products.", 7);
+            return;
+        }
+
+        productPage = data.page;
+        const pages = Math.max(Math.ceil(data.total / data.pageSize), 1);
+        document.getElementById("productPageInfo").textContent = `Page ${data.page} of ${pages}`;
+        document.getElementById("productPrev").disabled = data.page <= 1;
+        document.getElementById("productNext").disabled = data.page >= pages;
+        if (!data.rows.length) {
+            if (page > pages && data.total > 0) return loadProducts(pages);
+            if (!params.get("search") && data.productCount === 0) {
+                tbody.replaceChildren();
+                setProductEmptyState(true);
+                return;
+            }
+            setTableState(tbody, "No records found.", 7);
+            return;
+        }
+
+        tbody.replaceChildren(...data.rows.map(product => {
+            const row = document.createElement("tr");
+            const action = document.createElement("td");
+            action.className = "product-edit-action user-actions-cell";
+            if (currentUserRights.has("product_edit")) {
+                const editButton = document.createElement("button");
+                editButton.type = "button";
+                editButton.className = "user-action-btn edit";
+                editButton.textContent = "Edit ✎";
+                editButton.addEventListener("click", () => openProductModal(product));
+                action.append(editButton);
+            } else {
+                action.classList.add("hidden");
+            }
+            row.append(
+                createUserCell(product.prodcode),
+                createUserCell(product.description),
+                createUserCell(product.unit),
+                createUserCell(product.price == null ? "" : doll(product.price)),
+                statusCell(product.is_deleted ? "inactive" : "active"),
+                createUserCell(fmtStamp(product.stamp)),
+                action
+            );
+            return row;
+        }));
+        updateProductActionVisibility();
+    } catch (error) {
+        if (requestNo !== productRequest) return;
+        console.error("Load products error:", error);
+        setTableState(tbody, "Unable to connect to the server.", 7);
+    }
+}
+
+function openProductModal(product) {
+    const isEditing = Boolean(product);
+    if (isEditing ? !currentUserRights.has("product_edit") : !currentUserRights.has("product_add")) return;
+    editingProdcode = isEditing ? product.prodcode : null;
+    document.getElementById("productForm").reset();
+    document.getElementById("productMessage").textContent = "";
+    document.getElementById("productModalTitle").textContent = isEditing ? "Edit Product" : "Add Product";
+    document.getElementById("productModalSubtitle").textContent = isEditing
+        ? "To edit product's details, fill out the following."
+        : "To add product, fill out the following.";
+    document.getElementById("productSubmitBtn").textContent = isEditing ? "Update edit" : "Save edit";
+    document.getElementById("productCode").readOnly = isEditing;
+    if (isEditing) {
+        document.getElementById("productCode").value = product.prodcode;
+        document.getElementById("productDescription").value = product.description || "";
+        document.getElementById("productUnit").value = product.unit || "";
+    }
+    document.getElementById("productModal").classList.remove("hidden");
+}
+
+function closeProductModal() {
+    document.getElementById("productModal").classList.add("hidden");
+    editingProdcode = null;
+}
+
+document.getElementById("productForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const isEditing = Boolean(editingProdcode);
+    const submitButton = document.getElementById("productSubmitBtn");
+    submitButton.disabled = true;
+    try {
+        const response = await fetch(API + "/product" + (isEditing ? "/" + encodeURIComponent(editingProdcode) : ""), {
+            method: isEditing ? "PUT" : "POST",
+            headers: customerHeaders(),
+            body: JSON.stringify({
+                prodcode: document.getElementById("productCode").value.trim(),
+                description: document.getElementById("productDescription").value.trim(),
+                unit: document.getElementById("productUnit").value
+            })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            document.getElementById("productMessage").textContent = data.error || "Unable to save product.";
+            return;
+        }
+        closeProductModal();
+        if (!isEditing) {
+            document.getElementById("productSearch").value = "";
+            document.getElementById("productStatus").value = "active";
+        }
+        await loadProducts(isEditing ? productPage : 1);
+    } catch (error) {
+        console.error("Save product error:", error);
+        document.getElementById("productMessage").textContent = "Unable to connect to the server.";
+    } finally {
+        submitButton.disabled = false;
+    }
+});
+
+function setProductEmptyState(isEmpty) {
+    document.getElementById("productsEmptyState").classList.toggle("hidden", !isEmpty);
+    document.getElementById("productsTableBody").closest("table").classList.toggle("hidden", isEmpty);
+    document.getElementById("productListToolbar").classList.toggle("hidden", isEmpty);
+}
+
+document.getElementById("productSearch").addEventListener("input", () => {
+    clearTimeout(productTimer);
+    productTimer = setTimeout(() => loadProducts(1), 300);
+});
+document.getElementById("productStatus").addEventListener("change", () => {
+    clearTimeout(productTimer);
+    loadProducts(1);
+});
+document.getElementById("productPrev").addEventListener("click", () => loadProducts(productPage - 1));
+document.getElementById("productNext").addEventListener("click", () => loadProducts(productPage + 1));
+document.getElementById("productAddBtn").addEventListener("click", () => openProductModal());
+document.getElementById("productsAddFirstBtn").addEventListener("click", () => openProductModal());
+document.getElementById("closeProductBtn").addEventListener("click", closeProductModal);
+document.getElementById("productModal").addEventListener("click", event => {
+    if (event.target === document.getElementById("productModal")) closeProductModal();
+});
 
     // USER MANAGEMENT: small UI helpers
 
@@ -385,16 +818,7 @@ async function applyModuleAccess(role) {
                 
             ]
         },
-        products: {
-            endpoint: "/product",
-            body: "productsTableBody",
-            cols: [
-                "prodcode", "description", "unit", ["price", doll],
-                p => statusCell(p.is_deleted ? "inactive" : "active"),
-                "stamp"
-            ]
-        },
-         sales: {
+        sales: {
             endpoint: "/sales",
             body: "salesTableBody",
             cols: [
@@ -436,6 +860,7 @@ async function applyModuleAccess(role) {
     async function loadTablePage(page) {
         const cfg = TABLE_PAGES[page];
         const tbody = document.getElementById(cfg.body);
+        setPageEmptyState(page, false);
         setTableState(tbody, "Loading...", cfg.cols.length);
         try {
             const res = await fetch(API + cfg.endpoint, {
@@ -449,6 +874,11 @@ async function applyModuleAccess(role) {
             }
             tablePagesLoaded[page] = true;
             if (!data.rows || !data.rows.length) {
+                if (cfg.emptyState) {
+                    tbody.replaceChildren();
+                    setPageEmptyState(page, true);
+                    return;
+                }
                 setTableState(tbody, "No records found.", cfg.cols.length);
                 return;
             }
@@ -467,6 +897,13 @@ async function applyModuleAccess(role) {
             tablePagesLoaded[page] = false;
             setTableState(tbody, "Unable to connect to the server.", cfg.cols.length);
         }
+    }
+
+    function setPageEmptyState(page, isEmpty) {
+        const cfg = TABLE_PAGES[page];
+        if (!cfg.emptyState) return;
+        document.getElementById(cfg.emptyState).classList.toggle("hidden", !isEmpty);
+        document.getElementById(cfg.body).closest("table").classList.toggle("hidden", isEmpty);
     }
 
   
@@ -817,6 +1254,17 @@ async function applyModuleAccess(role) {
     // Collapse / expand the dashboard sidebar
     document.getElementById("sidebarToggleBtn").addEventListener("click", () => dashboardView.querySelector(".dash-sidebar").classList.toggle("collapsed"));
 
+    // On phones and tablets the sidebar slides over the page, so it starts closed
+    // and closes again after picking a page or tapping outside it
+    const smallScreen = window.matchMedia("(max-width: 900px)");
+    const dashSidebar = document.getElementById("dashSidebar");
+    const closeSidebarOnSmallScreen = () => { if (smallScreen.matches) dashSidebar.classList.add("collapsed"); };
+    closeSidebarOnSmallScreen();
+    // Resizing: close it when the screen becomes small, show it again on desktop
+    smallScreen.addEventListener("change", () => dashSidebar.classList.toggle("collapsed", smallScreen.matches));
+    dashSidebar.addEventListener("click", e => { if (e.target.closest("[data-dashboard-page]")) closeSidebarOnSmallScreen(); });
+    dashboardView.querySelector(".dash-content").addEventListener("click", closeSidebarOnSmallScreen);
+
     // Logout: tell the server, clear local session data and state, return to landing page
     document.getElementById("logoutBtn").addEventListener("click", async () => {
         const token = sessionStorage.getItem("access_token");
@@ -829,6 +1277,12 @@ async function applyModuleAccess(role) {
 
     // Sidebar buttons switch dashboard pages
     document.querySelectorAll("[data-dashboard-page]").forEach(b =>b.addEventListener("click", () => showDashboardPage(b.dataset.dashboardPage)));
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && !dashboardView.classList.contains("hidden") &&
+            !customerEl("customersView").classList.contains("hidden")) {
+            showDashboardPage("customers");
+        }
+    });
 
     // One delegated click handler for every action button in the users table
     usersTableBody.addEventListener("click", event => {
@@ -1032,7 +1486,7 @@ async function applyModuleAccess(role) {
                 return;
             }
 
-            navigateToDashboard(displayName(r.data.user), r.data.user.role);
+            await navigateToDashboard(displayName(r.data.user), r.data.user.role, r.data.user);
         } catch (err) {
             console.error("Login error:", err);
             msg.textContent = "Unable to connect to the server.";
@@ -1204,7 +1658,7 @@ async function applyModuleAccess(role) {
                 firstLoginMode = false;
                 resetFlow = "request";
                 const me = await fetchMe();
-                navigateToDashboard(me ? displayName(me) : "User", me ? me.role : "user");
+                await navigateToDashboard(me ? displayName(me) : "User", me ? me.role : "user", me);
                 return;
             }
 
@@ -1539,7 +1993,8 @@ async function openRightsModal(userId, userName) {
     Authorization: "Bearer " + sessionStorage.getItem("access_token")
 },
                 body: JSON.stringify({
-    permissions: getRights()
+    permissions: getRights(),
+    modules: getModules()
 })
             });
             let data = {};
@@ -1549,6 +2004,9 @@ async function openRightsModal(userId, userName) {
                 return;
             }
             showMessage(data.message || "Rights saved.", false);
+            if (currentUserId === sessionStorage.getItem("user_id")) {
+                await applyModuleAccess(currentUserRole);
+            }
             setTimeout(closeRightsModal, 700);
         } catch (err) {
             console.error("Save rights error:", err);
@@ -1570,7 +2028,7 @@ async function openRightsModal(userId, userName) {
             const me = await fetchMe();
             if (!me) { clearSession(); return; }
             if (me.must_change_password) { showFirstLoginPassword(); return; }
-            navigateToDashboard(displayName(me), me.role);
+            await navigateToDashboard(displayName(me), me.role, me);
         } catch (err) {
             console.error("Session restore failed:", err);
         }

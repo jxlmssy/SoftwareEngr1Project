@@ -1,6 +1,8 @@
 const express = require("express");
 const cors = require("cors");
-require("dotenv").config(); // loads SUPABASE_* keys from the .env file
+// Loads SUPABASE_* keys from backend/.env, no matter which folder the server is
+// started from. If the file is missing (e.g. on a host), real env vars are used.
+require("dotenv").config({ path: require("path").join(__dirname, ".env") });
  
 const { createClient } = require("@supabase/supabase-js");
  
@@ -80,6 +82,16 @@ async function requireAuth(req, res, next) {
     req.profile = result.profile;
     next();
 }
+
+async function loadCurrentAuthUser(req, res) {
+    const { data, error } = await admin.auth.admin.getUserById(req.user.id);
+    if (error || !data.user) {
+        console.error("Current user permissions error:", error);
+        res.status(500).json({ error: "Unable to verify user permissions." });
+        return null;
+    }
+    return data.user;
+}
  
 // Blocks access until the user has replaced their temporary password
 function requirePasswordSet(req, res, next) {
@@ -138,13 +150,36 @@ function allowedModules(authUser, profile) {
     const m = authUser && authUser.app_metadata && authUser.app_metadata.modules;
     return Array.isArray(m) ? m.map(Number).filter(n => ALL_MODULES.includes(n)) : [];
 }
+
+async function allowedRights(authUser) {
+    const savedPermissions = Array.isArray(authUser.app_metadata?.permissions)
+        ? authUser.app_metadata.permissions.filter(permission => permission && typeof permission === "object")
+        : [];
+    const rightIds = [...new Set(savedPermissions.map(permission => Number(permission.right_id))
+        .filter(rightId => Number.isSafeInteger(rightId) && rightId > 0))];
+    if (!rightIds.length) return [];
+
+    const { data, error } = await admin.from("rights_catalogue")
+        .select("right_id, right_name")
+        .in("right_id", rightIds)
+        .eq("is_deleted", false);
+    if (error) throw error;
+
+    const savedRightIds = new Set(savedPermissions.map(permission => Number(permission.right_id)));
+    return (data || [])
+        .filter(right => savedRightIds.has(Number(right.right_id)))
+        .map(right => right.right_name);
+}
  
  
  
 // Blocks the route unless the given module is enabled for this user
 function requireModule(moduleId) {
-    return (req, res, next) => {
-        if (!allowedModules(req.user, req.profile).includes(moduleId)) {
+    return async (req, res, next) => {
+        const authUser = await loadCurrentAuthUser(req, res);
+        if (!authUser) return;
+        req.user = authUser;
+        if (!allowedModules(authUser, req.profile).includes(moduleId)) {
             return res.status(403).json({ error: "You do not have access to this module." });
         }
         next();
@@ -152,19 +187,20 @@ function requireModule(moduleId) {
 }
  
 // Stricter than requireModule: the module must be visible AND the specific
-// right (e.g. "customer_add") must be granted. Admins skip the right check.
-// The right name is looked up in rights_catalogue to get its id, then compared
-// with the user's saved permissions in app_metadata.permissions.
-// (Defined here but not currently used by any route in this file.)
+// right (e.g. "customer_add") must be granted.
+// The right name is looked up in rights_catalogue and compared with the
+// user's saved permissions in app_metadata.permissions.
 function requireRight(moduleId, rightName) {
     return async (req, res, next) => {
-        if (!allowedModules(req.user, req.profile).includes(moduleId)) {
+        const authUser = await loadCurrentAuthUser(req, res);
+        if (!authUser) return;
+        req.user = authUser;
+        if (!allowedModules(authUser, req.profile).includes(moduleId)) {
             return res.status(403).json({ error: "You do not have access to this module." });
         }
-        if (["admin", "superadmin"].includes(req.profile.role)) return next();
         const { data, error } = await admin.from("rights_catalogue").select("right_id")
             .eq("right_name", rightName).eq("is_deleted", false).maybeSingle();
-        const perms = (req.user.app_metadata && req.user.app_metadata.permissions) || [];
+        const perms = (authUser.app_metadata && authUser.app_metadata.permissions) || [];
         if (error || !data || !perms.some(p => Number(p.module_id) === moduleId && Number(p.right_id) === Number(data.right_id))) {
             return res.status(403).json({ error: "You do not have permission to do this." });
         }
@@ -243,6 +279,12 @@ app.post("/api/login", async (req, res) => {
             return res.status(result.status).json({ error: result.error });
         }
  
+        const { data: currentAuthData, error: currentAuthError } =
+            await admin.auth.admin.getUserById(data.user.id);
+        if (currentAuthError || !currentAuthData.user) {
+            throw currentAuthError || new Error("Unable to load the signed-in user.");
+        }
+        const permissions = await allowedRights(currentAuthData.user);
         res.json({
             access_token: data.session.access_token,
             refresh_token: data.session.refresh_token,
@@ -252,7 +294,8 @@ app.post("/api/login", async (req, res) => {
                 id: result.profile.id,
                 email: result.profile.email,
                 role: result.profile.role,
-                modules: allowedModules(data.user, result.profile)
+                modules: allowedModules(currentAuthData.user, result.profile),
+                permissions
             }
         });
     } catch (err) {
@@ -375,9 +418,24 @@ app.post("/api/reset-password", async (req, res) => {
 
 // LOGGED-IN USER ROUTES
  
-// Returns the current user's profile plus the modules they can access
-app.get("/api/me", requireAuth, (req, res) => {
-    res.json({ user: { ...req.profile, modules: allowedModules(req.user, req.profile) } });
+// Returns the current user's profile, accessible modules, and assigned rights.
+app.get("/api/me", requireAuth, async (req, res) => {
+    const authUser = await loadCurrentAuthUser(req, res);
+    if (!authUser) return;
+    try {
+        const permissions = await allowedRights(authUser);
+        res.set("Cache-Control", "no-store");
+        res.json({
+            user: {
+                ...req.profile,
+                modules: allowedModules(authUser, req.profile),
+                permissions
+            }
+        });
+    } catch (error) {
+        console.error("Current user rights error:", error);
+        res.status(500).json({ error: "Unable to load user permissions." });
+    }
 });
  
 // Set a new password (used for the forced first-login change) and clear the
@@ -758,9 +816,211 @@ app.post("/api/admin/users", requireAuth, requirePasswordSet, requireAdmin, asyn
  
     res.status(201).json({ message: "User created with " + status + " status." });
 });
- 
- 
-// Start the server on port 3000
-const PORT = 3000;
-app.listen(PORT, () => console.log(`Backend running at http://localhost:${PORT}`));
- 
+//Implement customer list API with search, payterm filter, status filter, and page. 
+// Only users with module 1 access can view customers. 
+// Admins can see all customers, while regular users only see active ones.
+app.get("/api/customer", requireAuth, requirePasswordSet, requireModule(1), async (req, res) => {
+    // Quotes, backslashes and wildcards are removed so input can't alter the filter
+    const search = String(req.query.search || "").replace(/["\\%*]/g, "").trim().slice(0, 100);
+    const payterm = String(req.query.payterm || "");
+    const status = String(req.query.status || "active");
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const pageSize = 20;
+    const isAdmin = ["admin", "superadmin"].includes(req.profile.role);
+
+    let query = admin.from("customer_active")
+        .select("custno, custname, address, payterm, is_deleted, stamp", { count: "exact" });
+
+    // Regular users only ever see active customers
+    if (!isAdmin || status === "active") query = query.eq("is_deleted", false);
+    else if (status === "inactive") query = query.eq("is_deleted", true);
+
+    if (payterm) query = query.eq("payterm", payterm);
+    if (search) {
+        query = query.or(["custno", "custname", "address"]
+            .map(col => `${col}.ilike."%${search}%"`).join(","));
+    }
+
+    const from = (page - 1) * pageSize;
+    const { data, count, error } = await query.order("custno").range(from, from + pageSize - 1);
+    if (error) {
+        console.error("Customer list error:", error);
+        return res.status(500).json({ error: "Unable to load customers." });
+    }
+    res.json({ rows: data, total: count, page, pageSize });
+});
+//Implement product list API with search, status filter, and page. Only users with module 2 access can view products. 
+// Admins can see all products, while regular users only see active ones. 
+// The latest price for each product is included in the response.
+app.get("/api/product", requireAuth, requirePasswordSet, requireModule(2), async (req, res) => {
+    const asOfDate = new Date().toISOString().slice(0, 10);
+    const search = String(req.query.search || "").replace(/["\\%*]/g, "").trim().slice(0, 100);
+    const status = String(req.query.status || "active");
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const pageSize = 20;
+    const isAdmin = ["admin", "superadmin"].includes(req.profile.role);
+
+    let query = admin.from("product")
+        .select("prodcode, description, unit, is_deleted, stamp", { count: "exact" });
+    if (!isAdmin || status === "active") query = query.eq("is_deleted", false);
+    else if (status === "inactive") query = query.eq("is_deleted", true);
+    if (search) {
+        query = query.or(["prodcode", "description"]
+            .map(column => `${column}.ilike."%${search}%"`).join(","));
+    }
+
+    const from = (page - 1) * pageSize;
+    const [productsResult, productCountResult] = await Promise.all([
+        query.order("prodcode").range(from, from + pageSize - 1),
+        admin.from("product").select("prodcode", { count: "exact", head: true })
+    ]);
+    const { data: products, count, error: productError } = productsResult;
+    if (productError) {
+        console.error("Product list error:", productError);
+        return res.status(500).json({ error: "Unable to load products." });
+    }
+    if (productCountResult.error) {
+        console.error("Product count error:", productCountResult.error);
+        return res.status(500).json({ error: "Unable to load products." });
+    }
+    if (!products.length) return res.json({ rows: [], total: count, productCount: productCountResult.count, page, pageSize });
+
+    const { data: prices, error: priceError } = await admin.from("pricehist")
+        .select("prodcode, effdate, unitprice")
+        .in("prodcode", products.map(product => product.prodcode))
+        .eq("is_deleted", false)
+        .lte("effdate", asOfDate)
+        .order("effdate", { ascending: false });
+    if (priceError) {
+        console.error("Product price list error:", priceError);
+        return res.status(500).json({ error: "Unable to load products." });
+    }
+
+    const latestPriceByProduct = new Map();
+    for (const price of prices || []) {
+        if (!latestPriceByProduct.has(price.prodcode)) {
+            latestPriceByProduct.set(price.prodcode, price.unitprice);
+        }
+    }
+
+    const rows = products.map(product => ({
+        ...product,
+        price: latestPriceByProduct.get(product.prodcode) ?? null
+    }));
+    res.json({ rows, total: count, productCount: productCountResult.count, page, pageSize });
+});
+// Implement product add API with validation. Only users with the "product_add" right can add products. Validates that all fields are filled, product code is unique, and unit is one of the allowed values.
+app.post("/api/product", requireAuth, requirePasswordSet, requireRight(2, "product_add"), async (req, res) => {
+    const prodcode = text(req.body.prodcode).toUpperCase();
+    const description = text(req.body.description);
+    const unit = text(req.body.unit).toLowerCase();
+    if (!prodcode || !description || !unit) {
+        return res.status(400).json({ error: "Product code, description, and unit are required." });
+    }
+    if (prodcode.length > 6 || description.length > 30) {
+        return res.status(400).json({ error: "Product code must be 6 characters or fewer and description 30 characters or fewer." });
+    }
+    if (!["pc", "ea", "mtr", "pkg", "ltr"].includes(unit)) {
+        return res.status(400).json({ error: "Unit must be pc, ea, mtr, pkg, or ltr." });
+    }
+
+    const { error } = await admin.from("product").insert({ prodcode, description, unit, is_deleted: false });
+    if (error) {
+        console.error("Product add error:", error);
+        return res.status(400).json({
+            error: error.code === "23505" ? "That product code already exists." : "Unable to add product."
+        });
+    }
+    res.status(201).json({ message: "Product added." });
+});
+
+app.put("/api/product/:prodcode", requireAuth, requirePasswordSet, requireRight(2, "product_edit"), async (req, res) => {
+    const description = text(req.body.description);
+    const unit = text(req.body.unit).toLowerCase();
+    if (!description || !unit) {
+        return res.status(400).json({ error: "Description and unit are required." });
+    }
+    if (description.length > 30) {
+        return res.status(400).json({ error: "Description must be 30 characters or fewer." });
+    }
+    if (!["pc", "ea", "mtr", "pkg", "ltr"].includes(unit)) {
+        return res.status(400).json({ error: "Unit must be pc, ea, mtr, pkg, or ltr." });
+    }
+
+    const { data, error } = await admin.from("product")
+        .update({ description, unit })
+        .eq("prodcode", req.params.prodcode)
+        .select("prodcode")
+        .maybeSingle();
+    if (error) {
+        console.error("Product update error:", error);
+        return res.status(500).json({ error: "Unable to update product." });
+    }
+    if (!data) return res.status(404).json({ error: "Product not found." });
+    res.json({ message: "Product updated." });
+});
+const text = v => (typeof v === "string" ? v.trim() : "");
+
+// Add a new customer. Validates that all fields are filled and that the customer number is unique. Only users with the "customer_add" right can add customers.
+app.post("/api/customer", requireAuth, requirePasswordSet, requireRight(1, "customer_add"), async (req, res) => {
+    const row = {
+        custno: text(req.body.custno), custname: text(req.body.custname),
+        address: text(req.body.address), payterm: text(req.body.payterm)
+    };
+    if (Object.values(row).some(v => !v)) return res.status(400).json({ error: "All fields are required." });
+
+    const { error } = await admin.from("customer").insert({ ...row, is_deleted: false });
+    if (error) return res.status(400).json({ error: error.code === "23505" ? "That customer number already exists." : "Unable to add customer." });
+    res.status(201).json({ message: "Customer added." });
+});
+
+app.put("/api/customer/:custno", requireAuth, requirePasswordSet, requireRight(1, "customer_edit"), async (req, res) => {
+    const changes = {
+        custname: text(req.body.custname), address: text(req.body.address), payterm: text(req.body.payterm)
+    };
+    if (Object.values(changes).some(v => !v)) return res.status(400).json({ error: "All fields are required." });
+
+    const { data, error } = await admin.from("customer").update(changes)
+        .eq("custno", req.params.custno).select("custno");
+    if (error || !data.length) return res.status(400).json({ error: "Unable to update customer." });
+    res.json({ message: "Customer updated." });
+});
+//Customer soft delete: marks the customer as inactive (is_deleted = true) instead of removing the row
+app.delete("/api/customer/:custno", requireAuth, requirePasswordSet, requireRight(1, "customer_delete"), async (req, res) => {
+    const { data, error } = await admin.from("customer_active")
+        .update({ is_deleted: true })
+        .eq("custno", req.params.custno)
+        .eq("is_deleted", false)
+        .select("custno")
+        .maybeSingle();
+    if (error) {
+        console.error("Customer delete error:", error);
+        return res.status(500).json({ error: "Unable to deactivate customer." });
+    }
+    if (!data) return res.status(404).json({ error: "Active customer not found." });
+    res.json({ message: "Customer marked inactive." });
+});
+
+app.post("/api/customer/:custno/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+    const { data, error } = await admin.from("customer")
+        .update({ is_deleted: false })
+        .eq("custno", req.params.custno)
+        .eq("is_deleted", true)
+        .select("custno")
+        .maybeSingle();
+    if (error) {
+        console.error("Customer restore error:", error);
+        return res.status(500).json({ error: "Unable to restore customer." });
+    }
+    if (!data) return res.status(404).json({ error: "Inactive customer not found." });
+    res.json({ message: "Customer restored." });
+});
+
+// Export the app so other code (e.g. a serverless host or tests) can use it
+module.exports = app;
+
+// When run directly (npm start), start a normal server on port 3000
+if (require.main === module) {
+    const PORT = process.env.PORT || 3000;
+    app.listen(PORT, () => console.log(`Backend running at http://localhost:${PORT}`));
+}
