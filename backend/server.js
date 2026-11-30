@@ -909,6 +909,153 @@ app.get("/api/product", requireAuth, requirePasswordSet, requireModule(2), async
     }));
     res.json({ rows, total: count, productCount: productCountResult.count, page, pageSize });
 });
+
+const isValidEffectiveDate = value => {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(value + "T00:00:00.000Z");
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+};
+
+const parseUnitPrice = value => {
+    if (typeof value !== "number" && typeof value !== "string") return null;
+    const text = String(value).trim();
+    if (!/^\d+(?:\.\d{1,2})?$/.test(text)) return null;
+    const amount = Number(text);
+    return Number.isFinite(amount) && amount > 0 && amount <= 99999999.99 ? amount : null;
+};
+
+app.get("/api/product/:prodcode/prices", requireAuth, requirePasswordSet, requireModule(2), async (req, res) => {
+    const status = String(req.query.status || "active");
+    if (!["active", "inactive", "all"].includes(status)) {
+        return res.status(400).json({ error: "Status must be active, inactive, or all." });
+    }
+    const { data: product, error: productError } = await admin.from("product")
+        .select("prodcode").eq("prodcode", req.params.prodcode).maybeSingle();
+    if (productError) {
+        console.error("Verify product for price history error:", productError);
+        return res.status(500).json({ error: "Unable to verify product." });
+    }
+    if (!product) return res.status(404).json({ error: "Product not found." });
+
+    const baseQuery = () => admin.from("pricehist").select("effdate, unitprice, is_deleted, stamp")
+        .eq("prodcode", req.params.prodcode);
+    let rowsQuery = baseQuery().order("effdate", { ascending: false });
+    if (status === "active") rowsQuery = rowsQuery.eq("is_deleted", false);
+    if (status === "inactive") rowsQuery = rowsQuery.eq("is_deleted", true);
+
+    const activeCountQuery = admin.from("pricehist").select("effdate", { count: "exact", head: true })
+        .eq("prodcode", req.params.prodcode).eq("is_deleted", false);
+    const inactiveCountQuery = admin.from("pricehist").select("effdate", { count: "exact", head: true })
+        .eq("prodcode", req.params.prodcode).eq("is_deleted", true);
+    const allCountQuery = admin.from("pricehist").select("effdate", { count: "exact", head: true })
+        .eq("prodcode", req.params.prodcode);
+
+    const [rowsResult, activeResult, inactiveResult, allResult] = await Promise.all([
+        rowsQuery, activeCountQuery, inactiveCountQuery, allCountQuery
+    ]);
+    const queryError = rowsResult.error || activeResult.error || inactiveResult.error || allResult.error;
+    if (queryError) {
+        console.error("Product price history error:", queryError);
+        return res.status(500).json({ error: "Unable to load price history." });
+    }
+    res.json({
+        rows: rowsResult.data || [],
+        counts: {
+            active: activeResult.count || 0,
+            inactive: inactiveResult.count || 0,
+            all: allResult.count || 0
+        }
+    });
+});
+
+app.post("/api/product/:prodcode/prices", requireAuth, requirePasswordSet, requireRight(2, "product_price_add"), async (req, res) => {
+    const effdate = req.body.effdate;
+    const unitprice = parseUnitPrice(req.body.unitprice);
+    if (!isValidEffectiveDate(effdate) || unitprice === null) {
+        return res.status(400).json({ error: "Enter a valid effective date and a positive price with up to two decimal places." });
+    }
+
+    const { data: product, error: productError } = await admin.from("product")
+        .select("prodcode").eq("prodcode", req.params.prodcode).eq("is_deleted", false).maybeSingle();
+    if (productError) {
+        console.error("Verify product for price add error:", productError);
+        return res.status(500).json({ error: "Unable to verify product." });
+    }
+    if (!product) return res.status(404).json({ error: "Active product not found." });
+
+    const { error } = await admin.from("pricehist").insert({
+        prodcode: req.params.prodcode, effdate, unitprice, is_deleted: false
+    });
+    if (error) {
+        console.error("Add product price error:", error);
+        if (error.code === "23505") return res.status(409).json({ error: "A price already exists for that effective date." });
+        return res.status(400).json({ error: "Unable to add price." });
+    }
+    res.status(201).json({ message: "Price added." });
+});
+
+app.put("/api/product/:prodcode/prices/:effdate", requireAuth, requirePasswordSet, requireRight(2, "product_price_edit"), async (req, res) => {
+    const oldEffdate = req.params.effdate;
+    const effdate = req.body.effdate;
+    const unitprice = parseUnitPrice(req.body.unitprice);
+    if (!isValidEffectiveDate(oldEffdate) || !isValidEffectiveDate(effdate) || unitprice === null) {
+        return res.status(400).json({ error: "Enter a valid effective date and a positive price with up to two decimal places." });
+    }
+
+    const { data, error } = await admin.from("pricehist")
+        .update({ effdate, unitprice })
+        .eq("prodcode", req.params.prodcode)
+        .eq("effdate", oldEffdate)
+        .eq("is_deleted", false)
+        .select("effdate")
+        .maybeSingle();
+    if (error) {
+        console.error("Edit product price error:", error);
+        if (error.code === "23505") return res.status(409).json({ error: "A price already exists for that effective date." });
+        return res.status(500).json({ error: "Unable to update price." });
+    }
+    if (!data) return res.status(404).json({ error: "Active price not found." });
+    res.json({ message: "Price updated." });
+});
+
+app.delete("/api/product/:prodcode/prices/:effdate", requireAuth, requirePasswordSet, requireRight(2, "product_price_delete"), async (req, res) => {
+    if (!isValidEffectiveDate(req.params.effdate)) {
+        return res.status(400).json({ error: "Enter a valid effective date." });
+    }
+    const { data, error } = await admin.from("pricehist")
+        .update({ is_deleted: true })
+        .eq("prodcode", req.params.prodcode)
+        .eq("effdate", req.params.effdate)
+        .eq("is_deleted", false)
+        .select("effdate")
+        .maybeSingle();
+    if (error) {
+        console.error("Delete product price error:", error);
+        return res.status(500).json({ error: "Unable to deactivate price." });
+    }
+    if (!data) return res.status(404).json({ error: "Active price not found." });
+    res.json({ message: "Price marked inactive." });
+});
+
+app.post("/api/product/:prodcode/prices/:effdate/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+    if (!isValidEffectiveDate(req.params.effdate)) {
+        return res.status(400).json({ error: "Enter a valid effective date." });
+    }
+    const { data, error } = await admin.from("pricehist")
+        .update({ is_deleted: false })
+        .eq("prodcode", req.params.prodcode)
+        .eq("effdate", req.params.effdate)
+        .eq("is_deleted", true)
+        .select("effdate")
+        .maybeSingle();
+    if (error) {
+        console.error("Restore product price error:", error);
+        return res.status(500).json({ error: "Unable to restore price." });
+    }
+    if (!data) return res.status(404).json({ error: "Inactive price not found." });
+    res.json({ message: "Price restored." });
+});
+
 // Implement product add API with validation. 
 // Only users with the "product_add" right can add products. 
 // Validates that all fields are filled, product code is unique, and unit is one of the allowed values.
