@@ -218,7 +218,7 @@
                         <div class="dash-card-header"><span class="dash-card-label">Reports</span></div>
                         <div class="trend-sub">Top customers, products and sales</div>
                     </div>
-                    <div class="dash-card card-interactive">
+                    <div class="dash-card card-interactive" data-module-access="1">
                         <div class="dash-card-header">
                             <span class="dash-card-label">Total Customers:</span>
                             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
@@ -227,7 +227,7 @@
                         <div class="stat-badge green-badge">8 active</div>
                     </div>
 
-                    <div class="dash-card card-interactive">
+                    <div class="dash-card card-interactive" data-module-access="4">
                         <div class="dash-card-header">
                             <span class="dash-card-label">Total Revenue:</span>
                             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
@@ -239,7 +239,7 @@
                         </div>
                     </div>
 
-                    <div class="dash-card card-interactive">
+                    <div class="dash-card card-interactive" data-module-access="2">
                         <div class="dash-card-header">
                             <span class="dash-card-label">Products:</span>
                             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
@@ -251,7 +251,7 @@
                         </div>
                     </div>
 
-                    <div class="dash-card card-interactive">
+                    <div class="dash-card card-interactive" data-module-access="4">
                         <div class="dash-card-header">
                             <span class="dash-card-label">Open orders:</span>
                             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
@@ -409,6 +409,32 @@
         </div>
     </div>
 
+    <div class="modal-overlay hidden" id="productActionModal">
+        <div class="modal-card">
+            <button type="button" class="modal-close-btn" id="closeProductActionBtn" aria-label="Close">&times;</button>
+            <h2 class="modal-title-main" id="productActionTitle"></h2>
+            <p class="modal-subtitle" id="productActionDescription"></p>
+            <p class="form-message error" id="productActionMessage"></p>
+            <div class="customer-confirm-actions">
+                <button type="button" id="cancelProductActionBtn">Cancel</button>
+                <button type="button" class="customer-confirm-submit" id="confirmProductActionBtn"></button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal-overlay hidden price-action-overlay" id="priceActionModal">
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="priceActionTitle">
+            <button type="button" class="modal-close-btn" id="closePriceActionBtn" aria-label="Close">&times;</button>
+            <h2 class="modal-title-main" id="priceActionTitle"></h2>
+            <p class="modal-subtitle" id="priceActionDescription"></p>
+            <p class="form-message error" id="priceActionMessage" role="alert"></p>
+            <div class="customer-confirm-actions">
+                <button type="button" id="cancelPriceActionBtn">Cancel</button>
+                <button type="button" class="customer-confirm-submit" id="confirmPriceActionBtn"></button>
+            </div>
+        </div>
+    </div>
+
 <div class="modal-overlay hidden" id="customerModal">
     <div class="modal-card">
         <button type="button" class="modal-close-btn" id="closeCustomerBtn">&times;</button>
@@ -452,6 +478,67 @@
         </form>
     </div>
 </div>
+
+<div class="modal-overlay hidden price-history-overlay" id="priceHistoryModal">
+    <section class="price-history-card" role="dialog" aria-modal="true" aria-labelledby="priceHistoryTitle">
+        <button type="button" class="modal-close-btn" id="closePriceHistoryBtn" aria-label="Close">&times;</button>
+        <div class="price-history-heading">
+            <div>
+                <h2 id="priceHistoryTitle">Price History</h2>
+                <p id="priceHistorySubtitle"></p>
+            </div>
+        </div>
+        <p class="form-message error" id="priceHistoryMessage" role="alert"></p>
+        <div class="price-history-tabs" role="group" aria-label="Filter price history">
+            <button type="button" data-price-status="active">Active (0)</button>
+            <button type="button" data-price-status="inactive">Inactive (0)</button>
+            <button type="button" data-price-status="all">All (0)</button>
+            <button type="button" class="price-add-btn hidden" id="addPriceBtn">+ Add Price</button>
+        </div>
+        <div class="price-history-table-wrap">
+            <table class="price-history-table">
+                <thead>
+                    <tr>
+                        <th>Effective Date</th>
+                        <th>Unit Price</th>
+                        <th>Status</th>
+                        <th>Stamp</th>
+                        <th id="priceHistoryActionHeader" class="hidden">Action</th>
+                    </tr>
+                </thead>
+                <tbody id="priceHistoryBody"></tbody>
+            </table>
+        </div>
+    </section>
+</div>
+
+<div class="modal-overlay hidden price-editor-overlay" id="priceEditorModal">
+    <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="priceEditorTitle">
+        <button type="button" class="modal-close-btn" id="closePriceEditorBtn" aria-label="Close">&times;</button>
+        <h2 class="modal-title-main" id="priceEditorTitle">Add Price</h2>
+        <p class="modal-subtitle" id="priceEditorSubtitle">To add price, fill out the following.</p>
+        <form id="priceEditorForm">
+            <div class="form-group">
+                <label for="priceProductCode">Product Code</label>
+                <input type="text" id="priceProductCode" placeholder="e.g. PG0001" readonly required>
+            </div>
+            <div class="form-group">
+                <label for="priceEffectiveDate">Effective Date</label>
+                <input type="date" id="priceEffectiveDate" required>
+            </div>
+            <div class="form-group">
+                <label for="priceUnitPrice">Unit Price</label>
+                    <span class="price-currency-input">
+                        <span class="price-currency-symbol" aria-hidden="true">$</span>
+                        <input type="number" id="priceUnitPrice" placeholder="0,000.00" min="0.01" max="99999999.99" step="0.01" required>
+                    </span>
+            </div>
+            <p class="form-message error" id="priceEditorMessage" role="alert"></p>
+            <button type="submit" class="primary-modal-btn" id="savePriceBtn">Save Price</button>
+        </form>
+    </section>
+</div>
+
     <div class="modal-overlay hidden" id="addUserModal">
         <div class="modal-card">
             <button type="button" class="modal-close-btn" id="closeAddUserBtn" aria-label="Close">&times;</button>
@@ -563,11 +650,11 @@
 
                 <form id="signInForm" novalidate>
                     <div class="form-group">
-                        <label for="signInEmail">Email or Username</label>
-                        <input type="text" id="signInEmail" placeholder="Enter email or username" autocomplete="username">
+                        <label for="signInEmail">Email</label>
+                        <input type="text" id="signInEmail" placeholder="Enter email" autocomplete="username">
                         <small class="field-error" id="signInEmailError"></small>
                     </div>
-
+s
                     <div class="form-group">
                         <label for="signInPassword">Password</label>
                         <div class="password-wrapper">
@@ -605,11 +692,6 @@
                 <p class="modal-subtitle">Fill out the fields to create your account.</p>
 
                 <form id="registerForm" novalidate>
-                    <div class="form-group">
-                        <label for="registerUsername">Username</label>
-                        <input type="text" id="registerUsername" placeholder="Choose username" autocomplete="username">
-                        <small class="field-error" id="registerUsernameError"></small>
-                    </div>
                     <div class="form-group">
                         <label for="registerEmail">Email Address</label>
                         <input type="email" id="registerEmail" placeholder="Enter email" autocomplete="email">

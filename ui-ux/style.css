@@ -261,6 +261,40 @@ body { font-family: 'Inter Variable', 'Inter', sans-serif; background-color: #0b
 .customer-confirm-actions .customer-confirm-submit.restore { border-color: #171da2; background: #171da2; }
 .customer-confirm-actions button:disabled { opacity: 0.55; cursor: wait; }
 
+.price-history-overlay { z-index: 1100; }
+.price-action-overlay { z-index: 1300; }
+.price-history-card { position: relative; width: min(900px, 100%); max-height: 90vh; overflow-y: auto; padding: 18px; border-radius: 12px; background: #fff; color: #202124; box-shadow: 0 12px 36px rgba(0,0,0,0.35); }
+.price-history-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 0 32px 12px 2px; }
+.price-history-heading h2 { margin: 0; color: #202124; font-size: 19px; line-height: 1.3; }
+.price-history-heading p { margin: 2px 0 0; color: #737373; font-size: 12px; }
+.price-add-btn { flex: 0 0 auto; padding: 7px 11px; border: 0; border-radius: 4px; background: #171da2; color: #fff; font-size: 11px; font-weight: 700; cursor: pointer; }
+.price-history-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin-bottom: 12px; }
+.price-history-tabs button { padding: 4px 8px; border: 1px solid #d5d5d5; border-radius: 4px; background: #f7f7f7; color: #333; font-size: 10px; font-weight: 700; cursor: pointer; }
+.price-history-tabs button.active { background: #e8e8e8; border-color: #a9a9a9; }
+.price-history-tabs .price-add-btn { margin-left: auto; padding: 7px 11px; border: 0; background: #171da2; color: #fff; }
+.price-history-table-wrap { overflow-x: auto; border: 1px solid #dedede; border-radius: 4px; }
+.price-history-table { width: 100%; min-width: 610px; border-collapse: collapse; text-align: left; }
+.price-history-table th { padding: 8px 10px; background: #f4f4f4; color: #202124; font-size: 12px; font-weight: 800; text-transform: uppercase; }
+.price-history-table td { padding: 7px 10px; border-top: 1px solid #e6e6e6; color: #565656; font-size: 12px; vertical-align: middle; }
+.price-history-table .price-history-state { padding: 18px; color: #737373; text-align: center; }
+.price-history-stamp { min-width: 190px; white-space: pre-line; color: #777 !important; font-size: 12px !important; line-height: 1.35; }
+.price-status-badge { display: inline-flex; min-width: 38px; justify-content: center; padding: 2px 8px; border-radius: 12px; color: #fff; font-size: 12px; font-weight: 700; }
+.price-status-badge.active { background: #4caf50; }
+.price-status-badge.inactive { background: #777; }
+.price-history-actions { white-space: nowrap; }
+.price-row-btn { margin-right: 4px; padding: 3px 6px; border: 1px solid #aaa; border-radius: 3px; background: #fff; color: #222; font-size: 12px; cursor: pointer; }
+.price-row-btn.delete { border-color: #c66; color: #a22; }
+.price-row-btn.restore { border-color: #288a49; color: #237b40; }
+.price-editor-overlay { z-index: 1200; }
+.price-currency-input { position: relative; display: block; }
+.price-currency-input input { padding-left: 28px; }
+.price-currency-symbol { position: absolute; z-index: 1; top: 50%; left: 13px; color: #777b8d; font-size: 13px; font-weight: 400; transform: translateY(-50%); pointer-events: none; }
+#priceEditorForm .primary-modal-btn { margin-top: 2px; background: #171da2; }
+#priceEditorForm .primary-modal-btn:disabled { opacity: 0.55; cursor: wait; }
+#priceEditorMessage:empty { display: none; }
+#priceHistoryMessage:empty, #priceEditorMessage:empty { display: none; }
+#priceActionMessage:empty { display: none; }
+
 #rightsModal .primary-modal-btn { background: #171da2; min-height: 54px; }
 
 @media (max-width: 560px) {
@@ -279,6 +313,8 @@ body { font-family: 'Inter Variable', 'Inter', sans-serif; background-color: #0b
     .management-heading { flex-direction: column; }
     .management-heading h1 { font-size: 22px; }
     .management-add-btn { align-self: flex-end; }
+    .price-history-card { padding: 16px 12px; }
+    .price-history-heading { flex-wrap: wrap; padding-right: 28px; }
     .dash-navbar { padding: 0 12px; }
     .dash-nav-left { gap: 8px; }
     .brand-title { font-size: 13px; }
