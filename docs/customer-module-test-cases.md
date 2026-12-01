@@ -112,16 +112,16 @@ To verify that the Customer Module allows authorized users to add, view, search,
 
 | Test ID | Test Scenario | Status | Actual Result |
 |---|---|---|---|
-| TC-01 | Add a customer | Not Run | N/A |
-| TC-02 | Add a customer with an empty name | Not Run | N/A |
-| TC-03 | View customer records | Not Run | N/A |
-| TC-04 | Search for a customer | Not Run | N/A |
-| TC-05 | Edit customer details | Not Run | N/A |
-| TC-06 | Update customer payment terms | Not Run | N/A |
-| TC-07 | Delete a customer | Not Run | N/A |
+| TC-01 | Add a customer | Passed | Customer was successfully added and saved in the customer records. |
+| TC-02 | Add a customer with an empty name | Passed | The system prevented saving the customer without a name and displayed a validation message. |
+| TC-03 | View customer records | Passed | Customer records were displayed successfully. |
+| TC-04 | Search for a customer | Passed | The system successfully displayed the matching customer based on the search input. |
+| TC-05 | Edit customer details | Passed | Customer details were successfully updated and saved. |
+| TC-06 | Update customer payment terms | Passed | Customer payment terms were successfully updated and displayed correctly. |
+| TC-07 | Delete a customer | Passed | The customer was successfully marked as inactive after deletion. |
 | TC-08 | Restore a deleted customer | Not Run | N/A |
-| TC-09 | Verify customer payment terms | Not Run | N/A |
-| TC-10 | Verify customer visibility by role | Not Run | N/A |
+| TC-09 | Verify customer payment terms | Passed | The available payment terms were displayed correctly. |
+| TC-10 | Verify customer visibility by role | Passed | Customer records were displayed according to the user's assigned role and permissions. |
 
 ## 5. Bug Log
 
