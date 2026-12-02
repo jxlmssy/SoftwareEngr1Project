@@ -35,7 +35,7 @@ To verify that the existing Sprint 1 features continue to work properly and that
 |---|---:|
 | Pass | 12 |
 | Fail | 0 |
-| Not Run |  |
+| Not Run | 0 |
 | **Total** | **12** |
 
 ## Bug Log
