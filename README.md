@@ -67,7 +67,12 @@ SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 
 **Never commit `.env` or share the service role key.** It is already listed in `.gitignore`.
 
-### 5. Run the app
+### 5. Enable email confirmation
+In the Supabase Dashboard, enable email confirmations under **Authentication → Providers → Email**
+and set the application URL under **Authentication → URL Configuration**. Supabase uses these
+settings to send and redirect the sign-up confirmation link.
+
+### 6. Run the app
 From the `backend` folder:
 ```
 npm start
