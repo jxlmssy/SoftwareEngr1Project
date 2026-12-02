@@ -834,7 +834,7 @@ app.get("/api/customer", requireAuth, requirePasswordSet, requireModule(1), asyn
     const pageSize = 20;
     const isAdmin = ["admin", "superadmin"].includes(req.profile.role);
 
-    let query = admin.from("customer_active")
+    let query = admin.from("customer")
         .select("custno, custname, address, payterm, is_deleted, stamp", { count: "exact" });
 
     // Regular users only ever see active customers
@@ -847,13 +847,38 @@ app.get("/api/customer", requireAuth, requirePasswordSet, requireModule(1), asyn
             .map(col => `${col}.ilike."%${search}%"`).join(","));
     }
 
+    const countQuery = isDeleted => {
+        let count = admin.from("customer").select("custno", { count: "exact", head: true });
+        if (!isAdmin || isDeleted === false) count = count.eq("is_deleted", false);
+        else if (isDeleted === true) count = count.eq("is_deleted", true);
+        if (payterm) count = count.eq("payterm", payterm);
+        if (search) count = count.or(["custno", "custname", "address"]
+            .map(col => `${col}.ilike."%${search}%"`).join(","));
+        return count;
+    };
     const from = (page - 1) * pageSize;
-    const { data, count, error } = await query.order("custno").range(from, from + pageSize - 1);
+    const [rowsResult, activeCount, inactiveCount, allCount] = await Promise.all([
+        query.order("custno").range(from, from + pageSize - 1),
+        countQuery(false),
+        isAdmin ? countQuery(true) : Promise.resolve({ count: 0, error: null }),
+        countQuery(null)
+    ]);
+    const error = rowsResult.error || activeCount.error || inactiveCount.error || allCount.error;
     if (error) {
         console.error("Customer list error:", error);
         return res.status(500).json({ error: "Unable to load customers." });
     }
-    res.json({ rows: data, total: count, page, pageSize });
+    res.json({
+        rows: rowsResult.data,
+        total: rowsResult.count,
+        counts: {
+            active: activeCount.count || 0,
+            inactive: inactiveCount.count || 0,
+            all: allCount.count || 0
+        },
+        page,
+        pageSize
+    });
 });
 //Implement product list API with search, status filter, and page. Only users with module 2 access can view products. 
 // Admins can see all products, while regular users only see active ones. 
@@ -875,10 +900,20 @@ app.get("/api/product", requireAuth, requirePasswordSet, requireModule(2), async
             .map(column => `${column}.ilike."%${search}%"`).join(","));
     }
 
+    const countQuery = isDeleted => {
+        let count = admin.from("product").select("prodcode", { count: "exact", head: true });
+        if (!isAdmin || isDeleted === false) count = count.eq("is_deleted", false);
+        else if (isDeleted === true) count = count.eq("is_deleted", true);
+        if (search) count = count.or(["prodcode", "description"]
+            .map(column => `${column}.ilike."%${search}%"`).join(","));
+        return count;
+    };
     const from = (page - 1) * pageSize;
-    const [productsResult, productCountResult] = await Promise.all([
+    const [productsResult, productCountResult, inactiveCount, allCount] = await Promise.all([
         query.order("prodcode").range(from, from + pageSize - 1),
-        admin.from("product_active").select("prodcode", { count: "exact", head: true })
+        countQuery(false),
+        isAdmin ? countQuery(true) : Promise.resolve({ count: 0, error: null }),
+        countQuery(null)
     ]);
     const { data: products, count, error: productError } = productsResult;
     if (productError) {
@@ -889,7 +924,16 @@ app.get("/api/product", requireAuth, requirePasswordSet, requireModule(2), async
         console.error("Product count error:", productCountResult.error);
         return res.status(500).json({ error: "Unable to load products." });
     }
-    if (!products.length) return res.json({ rows: [], total: count, productCount: productCountResult.count, page, pageSize });
+    if (inactiveCount.error || allCount.error) {
+        console.error("Product status count error:", inactiveCount.error || allCount.error);
+        return res.status(500).json({ error: "Unable to load products." });
+    }
+    const counts = {
+        active: productCountResult.count || 0,
+        inactive: inactiveCount.count || 0,
+        all: allCount.count || 0
+    };
+    if (!products.length) return res.json({ rows: [], total: count, productCount: productCountResult.count, counts, page, pageSize });
 
     const { data: prices, error: priceError } = await admin.from("pricehist_active")
         .select("prodcode, effdate, unitprice")
@@ -913,7 +957,7 @@ app.get("/api/product", requireAuth, requirePasswordSet, requireModule(2), async
         ...product,
         price: latestPriceByProduct.get(product.prodcode) ?? null
     }));
-    res.json({ rows, total: count, productCount: productCountResult.count, page, pageSize });
+    res.json({ rows, total: count, productCount: productCountResult.count, counts, page, pageSize });
 });
 
 const isValidEffectiveDate = value => {
@@ -1126,6 +1170,11 @@ app.delete("/api/product/:prodcode", requireAuth, requirePasswordSet, requireRig
     if (error) {
         console.error("Product delete error:", error);
         const relatedCount = String(error.message || "").match(/(\d+) active related record\(s\) still exist/);
+        if (relatedCount) {
+            return res.status(409).json({
+                error: `Cannot deactivate product. ${relatedCount[1]} active related record(s) still exist. Deactivate its active sales details or prices first.`
+            });
+        }
         return res.status(500).json({ error: "Unable to deactivate product." });
     }
     if (!data) return res.status(404).json({ error: "Active product not found." });
@@ -1155,6 +1204,9 @@ app.post("/api/customer", requireAuth, requirePasswordSet, requireRight(1, "cust
         address: text(req.body.address), payterm: text(req.body.payterm)
     };
     if (Object.values(row).some(v => !v)) return res.status(400).json({ error: "All fields are required." });
+    if (row.custno.length > 5) {
+        return res.status(400).json({ error: "Customer number must be 5 characters or fewer." });
+    }
 
     const { error } = await admin.from("customer").insert({ ...row, is_deleted: false });
     if (error) return res.status(400).json({ error: error.code === "23505" ? "That customer number already exists." : "Unable to add customer." });
@@ -1182,6 +1234,12 @@ app.delete("/api/customer/:custno", requireAuth, requirePasswordSet, requireRigh
         .maybeSingle();
     if (error) {
         console.error("Customer delete error:", error);
+        const relatedCount = String(error.message || "").match(/(\d+) active related record\(s\) still exist/);
+        if (relatedCount) {
+            return res.status(409).json({
+                error: `Cannot deactivate customer. ${relatedCount[1]} active related record(s) still exist.`
+            });
+        }
         return res.status(500).json({ error: "Unable to deactivate customer." });
     }
     if (!data) return res.status(404).json({ error: "Active customer not found." });
