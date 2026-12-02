@@ -74,13 +74,13 @@ To document software defects, report bugs through GitHub Issues, and verify whet
 
 | Test ID | Test Scenario | Status | Actual Result |
 |---|---|---|---|
-| TC-01 | Identify and reproduce a bug | Not Run | N/A |
-| TC-02 | Document a bug report | Not Run | N/A |
-| TC-03 | Create a GitHub Issue for a bug | Not Run | N/A |
-| TC-04 | Verify a reported bug after a fix | Not Run | N/A |
-| TC-05 | Record a failed fix verification | Not Run | N/A |
-| TC-06 | Perform regression testing after a bug fix | Not Run | N/A |
-| TC-07 | Update the bug status after verification | Not Run | N/A |
+| TC-01 | Identify and reproduce a bug | N/A | No bugs found during testing. |
+| TC-02 | Document a bug report | N/A | No bug report needed because no bugs were found. |
+| TC-03 | Create a GitHub Issue for a bug | N/A | No GitHub Issue created because no bugs were found. |
+| TC-04 | Verify a reported bug after a fix | N/A | No bug fixes to verify. |
+| TC-05 | Record a failed fix verification | N/A | No failed fix verification recorded. |
+| TC-06 | Perform regression testing after a bug fix | N/A | No bug fixes requiring regression testing. |
+| TC-07 | Update the bug status after verification | N/A | No bug status updates needed. |
 
 ## 4. Bug Report Log
 
