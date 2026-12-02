@@ -222,9 +222,8 @@ app.get("/api/test", async (req, res) => {
     res.json({ success: true, message: "Node.js connected to Supabase!", data });
 });
  
-// Self-registration. Creates the Supabase auth user (email auto-confirmed).
-// The account then waits for admin approval before it can log in
-// (the app_users profile row is presumably created by a database trigger).
+// Self-registration uses Supabase's normal sign-up flow to send a confirmation email.
+// The account then waits for admin approval before it can log in.
 app.post("/api/register", async (req, res) => {
     const { email, password } = req.body;
  
@@ -232,21 +231,56 @@ app.post("/api/register", async (req, res) => {
     if (password.length < 8) return res.status(400).json({ error: "Password must be at least 8 characters." });
  
     try {
-        const { data, error } = await admin.auth.admin.createUser({
+        const { data, error } = await authClient.auth.signUp({
             email,
-            password,
-            email_confirm: true
+            password
         });
  
-        if (error) return res.status(400).json({ error: error.message });
- 
+        if (error) {
+            console.error("Registration error:", error);
+            const emailSendFailed = /email|smtp|mail|send|confirmation/i.test(error.message || "");
+            return res.status(error.status === 429 ? 429 : 400).json({
+                error: emailSendFailed
+                    ? "Unable to send the confirmation email. Verify Supabase Auth email settings and try again."
+                    : error.message,
+                confirmationPending: emailSendFailed
+            });
+        }
+        if (!data.user) return res.status(502).json({ error: "Registration did not return a user. Please try again." });
+
         res.status(201).json({
-            message: "Registration successful. Your account is pending approval.",
+            message: `A confirmation email was sent to ${email}. Confirm your email before signing in. Your account will then wait for admin approval.`,
             user: { id: data.user.id, email }
         });
     } catch (err) {
         console.error("Registration error:", err);
         res.status(500).json({ error: "Server error during registration." });
+    }
+});
+
+app.post("/api/resend-signup-confirmation", async (req, res) => {
+    const email = typeof req.body.email === "string" ? req.body.email.trim() : "";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ error: "Enter a valid email address." });
+    }
+
+    try {
+        const { error } = await authClient.auth.resend({ type: "signup", email });
+        if (error) {
+            console.error("Signup confirmation resend error:", error);
+            if (/already confirmed/i.test(error.message || "")) {
+                return res.status(409).json({ error: "This email is already confirmed. You can sign in." });
+            }
+            return res.status(error.status === 429 ? 429 : 502).json({
+                error: error.status === 429
+                    ? "Too many resend attempts. Please wait before trying again."
+                    : "Supabase could not send the confirmation email. Verify Auth email/SMTP settings and try again."
+            });
+        }
+        res.json({ message: "If this account needs confirmation, a new email has been sent." });
+    } catch (err) {
+        console.error("Signup confirmation resend error:", err);
+        res.status(500).json({ error: "Unable to resend the confirmation email. Please try again later." });
     }
 });
  
@@ -834,7 +868,7 @@ app.get("/api/customer", requireAuth, requirePasswordSet, requireModule(1), asyn
     const pageSize = 20;
     const isAdmin = ["admin", "superadmin"].includes(req.profile.role);
 
-    let query = admin.from("customer_active")
+    let query = admin.from("customer")
         .select("custno, custname, address, payterm, is_deleted, stamp", { count: "exact" });
 
     // Regular users only ever see active customers
@@ -847,13 +881,38 @@ app.get("/api/customer", requireAuth, requirePasswordSet, requireModule(1), asyn
             .map(col => `${col}.ilike."%${search}%"`).join(","));
     }
 
+    const countQuery = isDeleted => {
+        let count = admin.from("customer").select("custno", { count: "exact", head: true });
+        if (!isAdmin || isDeleted === false) count = count.eq("is_deleted", false);
+        else if (isDeleted === true) count = count.eq("is_deleted", true);
+        if (payterm) count = count.eq("payterm", payterm);
+        if (search) count = count.or(["custno", "custname", "address"]
+            .map(col => `${col}.ilike."%${search}%"`).join(","));
+        return count;
+    };
     const from = (page - 1) * pageSize;
-    const { data, count, error } = await query.order("custno").range(from, from + pageSize - 1);
+    const [rowsResult, activeCount, inactiveCount, allCount] = await Promise.all([
+        query.order("custno").range(from, from + pageSize - 1),
+        countQuery(false),
+        isAdmin ? countQuery(true) : Promise.resolve({ count: 0, error: null }),
+        countQuery(null)
+    ]);
+    const error = rowsResult.error || activeCount.error || inactiveCount.error || allCount.error;
     if (error) {
         console.error("Customer list error:", error);
         return res.status(500).json({ error: "Unable to load customers." });
     }
-    res.json({ rows: data, total: count, page, pageSize });
+    res.json({
+        rows: rowsResult.data,
+        total: rowsResult.count,
+        counts: {
+            active: activeCount.count || 0,
+            inactive: inactiveCount.count || 0,
+            all: allCount.count || 0
+        },
+        page,
+        pageSize
+    });
 });
 //Implement product list API with search, status filter, and page. Only users with module 2 access can view products. 
 // Admins can see all products, while regular users only see active ones. 
@@ -875,10 +934,20 @@ app.get("/api/product", requireAuth, requirePasswordSet, requireModule(2), async
             .map(column => `${column}.ilike."%${search}%"`).join(","));
     }
 
+    const countQuery = isDeleted => {
+        let count = admin.from("product").select("prodcode", { count: "exact", head: true });
+        if (!isAdmin || isDeleted === false) count = count.eq("is_deleted", false);
+        else if (isDeleted === true) count = count.eq("is_deleted", true);
+        if (search) count = count.or(["prodcode", "description"]
+            .map(column => `${column}.ilike."%${search}%"`).join(","));
+        return count;
+    };
     const from = (page - 1) * pageSize;
-    const [productsResult, productCountResult] = await Promise.all([
+    const [productsResult, productCountResult, inactiveCount, allCount] = await Promise.all([
         query.order("prodcode").range(from, from + pageSize - 1),
-        admin.from("product_active").select("prodcode", { count: "exact", head: true })
+        countQuery(false),
+        isAdmin ? countQuery(true) : Promise.resolve({ count: 0, error: null }),
+        countQuery(null)
     ]);
     const { data: products, count, error: productError } = productsResult;
     if (productError) {
@@ -889,7 +958,16 @@ app.get("/api/product", requireAuth, requirePasswordSet, requireModule(2), async
         console.error("Product count error:", productCountResult.error);
         return res.status(500).json({ error: "Unable to load products." });
     }
-    if (!products.length) return res.json({ rows: [], total: count, productCount: productCountResult.count, page, pageSize });
+    if (inactiveCount.error || allCount.error) {
+        console.error("Product status count error:", inactiveCount.error || allCount.error);
+        return res.status(500).json({ error: "Unable to load products." });
+    }
+    const counts = {
+        active: productCountResult.count || 0,
+        inactive: inactiveCount.count || 0,
+        all: allCount.count || 0
+    };
+    if (!products.length) return res.json({ rows: [], total: count, productCount: productCountResult.count, counts, page, pageSize });
 
     const { data: prices, error: priceError } = await admin.from("pricehist_active")
         .select("prodcode, effdate, unitprice")
@@ -913,7 +991,7 @@ app.get("/api/product", requireAuth, requirePasswordSet, requireModule(2), async
         ...product,
         price: latestPriceByProduct.get(product.prodcode) ?? null
     }));
-    res.json({ rows, total: count, productCount: productCountResult.count, page, pageSize });
+    res.json({ rows, total: count, productCount: productCountResult.count, counts, page, pageSize });
 });
 
 const isValidEffectiveDate = value => {
@@ -1126,6 +1204,11 @@ app.delete("/api/product/:prodcode", requireAuth, requirePasswordSet, requireRig
     if (error) {
         console.error("Product delete error:", error);
         const relatedCount = String(error.message || "").match(/(\d+) active related record\(s\) still exist/);
+        if (relatedCount) {
+            return res.status(409).json({
+                error: `Cannot deactivate product. ${relatedCount[1]} active related record(s) still exist. Deactivate its active sales details or prices first.`
+            });
+        }
         return res.status(500).json({ error: "Unable to deactivate product." });
     }
     if (!data) return res.status(404).json({ error: "Active product not found." });
@@ -1155,6 +1238,9 @@ app.post("/api/customer", requireAuth, requirePasswordSet, requireRight(1, "cust
         address: text(req.body.address), payterm: text(req.body.payterm)
     };
     if (Object.values(row).some(v => !v)) return res.status(400).json({ error: "All fields are required." });
+    if (row.custno.length > 5) {
+        return res.status(400).json({ error: "Customer number must be 5 characters or fewer." });
+    }
 
     const { error } = await admin.from("customer").insert({ ...row, is_deleted: false });
     if (error) return res.status(400).json({ error: error.code === "23505" ? "That customer number already exists." : "Unable to add customer." });
@@ -1182,6 +1268,12 @@ app.delete("/api/customer/:custno", requireAuth, requirePasswordSet, requireRigh
         .maybeSingle();
     if (error) {
         console.error("Customer delete error:", error);
+        const relatedCount = String(error.message || "").match(/(\d+) active related record\(s\) still exist/);
+        if (relatedCount) {
+            return res.status(409).json({
+                error: `Cannot deactivate customer. ${relatedCount[1]} active related record(s) still exist.`
+            });
+        }
         return res.status(500).json({ error: "Unable to deactivate customer." });
     }
     if (!data) return res.status(404).json({ error: "Active customer not found." });

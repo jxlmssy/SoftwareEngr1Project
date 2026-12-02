@@ -396,6 +396,7 @@ function updateProductActionVisibility() {
     // Use the permissions loaded at login; do not delay navigation with a refresh request.
     function showDashboardPage(page) {
         if (!canViewPage(page)) page = "dashboard"; // fall back if not permitted
+        if (page !== "customers" && page !== "products") hideConnectionError();
         document.querySelectorAll("[data-page-view]").forEach(el =>
             el.classList.toggle("hidden", el.dataset.pageView !== page));
         document.querySelector(".dash-page-title").textContent = PAGES[page].title;
@@ -415,22 +416,63 @@ const customerHeaders = () => ({
     Authorization: "Bearer " + sessionStorage.getItem("access_token")
 });
 
+let connectionRetryAction = null;
+
+function hideConnectionError() {
+    document.getElementById("connectionErrorToast").classList.add("hidden");
+    connectionRetryAction = null;
+}
+
+function showConnectionError(moduleName, retryAction) {
+    document.getElementById("connectionErrorTitle").textContent = `Couldn't load ${moduleName}`;
+    connectionRetryAction = retryAction;
+    document.getElementById("connectionErrorToast").classList.remove("hidden");
+}
+
+document.getElementById("connectionRetryBtn").addEventListener("click", () => {
+    const retry = connectionRetryAction;
+    hideConnectionError();
+    if (retry) retry();
+});
+
+window.addEventListener("offline", () => {
+    if (!document.getElementById("productsView").classList.contains("hidden")) {
+        showConnectionError("products", () => loadProducts(productPage));
+    } else if (!document.getElementById("customersView").classList.contains("hidden")) {
+        showConnectionError("customers", () => loadCustomers(customerPage));
+    }
+});
+
+function updateStatusFilter(filterId, status, counts) {
+    const filter = document.getElementById(filterId);
+    filter.querySelectorAll(".status-filter-button").forEach(button => {
+        const selected = button.dataset.status === status;
+        button.classList.toggle("active", selected);
+        button.setAttribute("aria-pressed", String(selected));
+        if (counts && Object.prototype.hasOwnProperty.call(counts, button.dataset.status)) {
+            button.querySelector("[data-count]").textContent = counts[button.dataset.status];
+        }
+    });
+}
+
 async function loadCustomers(page) {
     const requestNo = ++customerRequest;
     const tbody = customerEl("customersTableBody");
+    hideConnectionError();
     const params = new URLSearchParams({
         search: customerEl("customerSearch").value.trim(),
         status: customerEl("customerStatus").value,
         page
     });
     setCustomerEmptyState(false);
-    setTableState(tbody, "Loading...", 7);
+    if (!tbody.children.length) setTableState(tbody, "Loading...", 7);
     updateCustomerActionVisibility();
     try {
         const res = await fetch(API + "/customer?" + params, { headers: customerHeaders() });
         const data = await res.json();
         if (requestNo !== customerRequest) return;
         if (!res.ok) return setTableState(tbody, data.error || "Unable to load data.", 7);
+        updateStatusFilter("customerStatusFilter", params.get("status"), data.counts);
 
         customerPage = data.page;
         const pages = Math.max(Math.ceil(data.total / data.pageSize), 1);
@@ -439,7 +481,7 @@ async function loadCustomers(page) {
         customerEl("customerNext").disabled = data.page >= pages;
         if (!data.rows.length) {
             if (page > pages && data.total > 0) return loadCustomers(pages);
-            if (!params.get("search") && data.total === 0) {
+            if (!params.get("search") && customerEl("customerStatus").value === "active" && data.total === 0) {
                 setCustomerEmptyState(true);
                 tbody.replaceChildren();
                 return;
@@ -449,28 +491,39 @@ async function loadCustomers(page) {
 
         tbody.replaceChildren(...data.rows.map(c => {
             const tr = document.createElement("tr");
+            tr.classList.toggle("inactive-row", Boolean(c.is_deleted));
             const action = document.createElement("td");
             action.className = "customer-edit-action user-actions-cell";
             if (c.is_deleted) {
-                action.append(createCustomerActionButton("Restore", "approve", "restore", () => confirmCustomerAction(c, "restore")));
+                if (["admin", "superadmin"].includes(currentUserRole)) {
+                    action.append(createCustomerActionButton("Restore", "restore", "restore", () => confirmCustomerAction(c, "restore")));
+                }
             } else {
-                action.append(
-                    createCustomerActionButton("Edit ✎", "", "edit", () => openCustomerModal(c)),
-                    createCustomerActionButton("Delete", "disapprove", "delete", () => confirmCustomerAction(c, "delete"))
-                );
+                if (currentUserModules.has(1) && currentUserRights.has("customer_edit")) {
+                    action.append(createCustomerActionButton("Edit ✎", "", "edit", () => openCustomerModal(c)));
+                }
+                if (currentUserModules.has(1) && currentUserRights.has("customer_delete")) {
+                    action.append(createCustomerActionButton("Delete", "disapprove", "delete", () => confirmCustomerAction(c, "delete")));
+                }
             }
+            if (!action.childElementCount) action.classList.add("hidden");
             tr.append(
                 createUserCell(c.custno), createUserCell(c.custname),
                 createUserCell(c.address), createUserCell(c.payterm),
                 statusCell(c.is_deleted ? "inactive" : "active"),
-                createUserCell(fmtStamp(c.stamp)), action
+                createUserCell(c.is_deleted ? formatInactiveStamp(c.stamp) : fmtStamp(c.stamp),
+                    c.is_deleted ? "inactive-stamp-cell" : ""), action
             );
             return tr;
         }));
         updateCustomerActionVisibility();
     } catch (err) {
+        if (requestNo !== customerRequest) return;
         console.error("Load customers error:", err);
-        setTableState(tbody, "Unable to connect to the server.", 7);
+        if (!tbody.children.length || tbody.querySelector(".users-table-state")) {
+            setTableState(tbody, "Unable to connect to the server.", 7);
+        }
+        showConnectionError("customers", () => loadCustomers(page));
     }
 }
 
@@ -596,7 +649,13 @@ customerEl("customerSearch").addEventListener("input", () => {
     clearTimeout(customerTimer);
     customerTimer = setTimeout(() => loadCustomers(1), 300);
 });
-customerEl("customerStatus").addEventListener("change", () => loadCustomers(1));
+customerEl("customerStatusFilter").addEventListener("click", event => {
+    const button = event.target.closest("[data-status]");
+    if (!button) return;
+    customerEl("customerStatus").value = button.dataset.status;
+    updateStatusFilter("customerStatusFilter", button.dataset.status);
+    loadCustomers(1);
+});
 customerEl("customerPrev").addEventListener("click", () => loadCustomers(customerPage - 1));
 customerEl("customerNext").addEventListener("click", () => loadCustomers(customerPage + 1));
 customerEl("confirmCustomerActionBtn").addEventListener("click", submitCustomerAction);
@@ -609,13 +668,14 @@ customerEl("customerActionModal").addEventListener("click", event => {
 async function loadProducts(page) {
     const requestNo = ++productRequest;
     const tbody = document.getElementById("productsTableBody");
+    hideConnectionError();
     const params = new URLSearchParams({
         search: document.getElementById("productSearch").value.trim(),
         status: document.getElementById("productStatus").value,
         page
     });
     setProductEmptyState(false);
-    setTableState(tbody, "Loading...", 7);
+    if (!tbody.children.length) setTableState(tbody, "Loading...", 7);
     updateProductActionVisibility();
     try {
         const response = await fetch(API + "/product?" + params, {
@@ -627,6 +687,7 @@ async function loadProducts(page) {
             setTableState(tbody, data.error || "Unable to load products.", 7);
             return;
         }
+        updateStatusFilter("productStatusFilter", params.get("status"), data.counts);
 
         productPage = data.page;
         const pages = Math.max(Math.ceil(data.total / data.pageSize), 1);
@@ -646,11 +707,12 @@ async function loadProducts(page) {
 
         tbody.replaceChildren(...data.rows.map(product => {
             const row = document.createElement("tr");
+            row.classList.toggle("inactive-row", Boolean(product.is_deleted));
             const action = document.createElement("td");
             action.className = "product-edit-action user-actions-cell";
             if (product.is_deleted) {
                 if (["admin", "superadmin"].includes(currentUserRole)) {
-                    action.append(createProductActionButton("Restore", "approve", "restore", () => confirmProductAction(product, "restore")));
+                    action.append(createProductActionButton("Restore", "restore", "restore", () => confirmProductAction(product, "restore")));
                 }
             } else {
                 if (currentUserModules.has(2) && (["admin", "superadmin"].includes(currentUserRole) ||
@@ -673,7 +735,8 @@ async function loadProducts(page) {
                 createUserCell(product.unit),
                 createUserCell(product.price == null ? "" : doll(product.price)),
                 statusCell(product.is_deleted ? "inactive" : "active"),
-                createUserCell(fmtStamp(product.stamp)),
+                createUserCell(product.is_deleted ? formatInactiveStamp(product.stamp) : fmtStamp(product.stamp),
+                    product.is_deleted ? "inactive-stamp-cell" : ""),
                 action
             );
             return row;
@@ -682,7 +745,10 @@ async function loadProducts(page) {
     } catch (error) {
         if (requestNo !== productRequest) return;
         console.error("Load products error:", error);
-        setTableState(tbody, "Unable to connect to the server.", 7);
+        if (!tbody.children.length || tbody.querySelector(".users-table-state")) {
+            setTableState(tbody, "Unable to connect to the server.", 7);
+        }
+        showConnectionError("products", () => loadProducts(page));
     }
 }
 
@@ -1074,6 +1140,7 @@ document.getElementById("productForm").addEventListener("submit", async event =>
         if (!isEditing) {
             document.getElementById("productSearch").value = "";
             document.getElementById("productStatus").value = "active";
+            updateStatusFilter("productStatusFilter", "active");
         }
         await loadProducts(isEditing ? productPage : 1);
     } catch (error) {
@@ -1094,7 +1161,11 @@ document.getElementById("productSearch").addEventListener("input", () => {
     clearTimeout(productTimer);
     productTimer = setTimeout(() => loadProducts(1), 300);
 });
-document.getElementById("productStatus").addEventListener("change", () => {
+document.getElementById("productStatusFilter").addEventListener("click", event => {
+    const button = event.target.closest("[data-status]");
+    if (!button) return;
+    document.getElementById("productStatus").value = button.dataset.status;
+    updateStatusFilter("productStatusFilter", button.dataset.status);
     clearTimeout(productTimer);
     loadProducts(1);
 });
@@ -1167,6 +1238,13 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
       const doll = v => "$" + Number(v || 0).toLocaleString();
     // Format a timestamp as a local date/time string (blank if missing)
     const fmtStamp = v => v ? new Date(v).toLocaleString() : "";
+    function formatInactiveStamp(stamp) {
+        const match = String(stamp || "").match(/^DELETE .+? (\d{4})-(\d{2})-(\d{2}) (\d{1,2}):(\d{2}) (AM|PM)$/);
+        if (!match) return String(stamp || "").replace(/^DELETE /, "DELETED ");
+        const hours = Number(match[4]) % 12 + (match[6] === "PM" ? 12 : 0);
+        const deletedAt = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), hours, Number(match[5]));
+        return `DELETED ${deletedAt.toLocaleString()}`;
+    }
 
     // Build a <td> containing a colored status badge (active / inactive / blocked / pending)
     function statusCell(status) {
@@ -1871,6 +1949,9 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
 
     // REGISTER FORM 
     const registerMessage = document.getElementById("registerMessage");
+    const resendRegistrationConfirmation = document.getElementById("resendRegistrationConfirmation");
+    const resendRegistrationMessage = document.getElementById("resendRegistrationMessage");
+    let pendingConfirmationEmail = "";
 
     // Validates email, password and confirmation, then calls /register.
     // New accounts typically wait for admin approval before they can log in.
@@ -1916,11 +1997,17 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             if (!r.ok) {
                 registerMessage.textContent = r.data.error || "Registration failed.";
                 registerMessage.className = "form-message error";
+                if (r.data.confirmationPending) {
+                    pendingConfirmationEmail = email;
+                    resendRegistrationConfirmation.classList.remove("hidden");
+                }
                 return;
             }
 
             registerMessage.textContent = r.data.message;
             registerMessage.className = "form-message success";
+            pendingConfirmationEmail = email;
+            resendRegistrationConfirmation.classList.remove("hidden");
             document.getElementById("registerForm").reset();
             clearErrors(registerFields);
 
@@ -1928,6 +2015,35 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             console.error("Registration error:", error);
             registerMessage.textContent = "Unable to connect to the server.";
             registerMessage.className = "form-message error";
+        }
+    });
+
+    document.getElementById("registerEmail").addEventListener("input", () => {
+        if (pendingConfirmationEmail &&
+            document.getElementById("registerEmail").value.trim() !== pendingConfirmationEmail) {
+            pendingConfirmationEmail = "";
+            resendRegistrationConfirmation.classList.add("hidden");
+            resendRegistrationMessage.textContent = "";
+        }
+    });
+
+    document.getElementById("resendRegistrationConfirmationBtn").addEventListener("click", async event => {
+        if (!pendingConfirmationEmail) return;
+        const button = event.currentTarget;
+        button.disabled = true;
+        resendRegistrationMessage.textContent = "";
+        resendRegistrationMessage.className = "form-message";
+        try {
+            const r = await post("/resend-signup-confirmation", { email: pendingConfirmationEmail });
+            resendRegistrationMessage.textContent = r.data.message ||
+                (r.data.error || "Unable to resend the confirmation email.");
+            resendRegistrationMessage.className = "form-message " + (r.ok ? "success" : "error");
+        } catch (error) {
+            console.error("Signup confirmation resend error:", error);
+            resendRegistrationMessage.textContent = "Unable to connect to the server.";
+            resendRegistrationMessage.className = "form-message error";
+        } finally {
+            button.disabled = false;
         }
     });
 
