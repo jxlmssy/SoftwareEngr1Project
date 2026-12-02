@@ -61,9 +61,9 @@ This document covers:
 - When Add Customer is granted, the User can add a customer successfully.
 - When Add Customer is removed, the User cannot add a new customer.
 
-**Status:** Not Run
+**Status:** Passed
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The user was able to add a customer when the Add Customer permission was granted.
 
 ---
 
@@ -92,9 +92,9 @@ This document covers:
 - When Edit Customer is granted, the User can update customer information.
 - When Edit Customer is removed, the User cannot edit customer information.
 
-**Status:** Not Run
+**Status:** Passed
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The user was able to edit customer details when the Edit Customer permission was granted.
 
 ---
 
@@ -123,9 +123,9 @@ This document covers:
 - The customer becomes Inactive instead of being permanently removed.
 - When Delete Customer is removed, the User cannot delete another customer.
 
-**Status:** Not Run
+**Status:** Passed
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The user was able to delete a customer when the Delete Customer permission was granted.
 
 ---
 
@@ -154,9 +154,9 @@ This document covers:
 - When Add Product is granted, the User can add a new product.
 - When Add Product is removed, the User cannot add another product.
 
-**Status:** Not Run
+**Status:** Passed
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The user was able to add a product when the Add Product permission was granted.
 
 ---
 
@@ -185,9 +185,9 @@ This document covers:
 - When Edit Product is granted, the User can update product information.
 - When Edit Product is removed, the User cannot edit product information.
 
-**Status:** Not Run
+**Status:** Passed
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The user was able to edit product details when the Edit Product permission was granted.
 
 ---
 
@@ -216,9 +216,9 @@ This document covers:
 - The product becomes Inactive.
 - When Delete Product is removed, the User cannot delete another product.
 
-**Status:** Not Run
+**Status:** Passed
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The user was able to delete a product when the Delete Product permission was granted.
 
 ---
 
@@ -249,9 +249,9 @@ This document covers:
 - The new price appears in the product's Price History.
 - When Add Price is removed, the User cannot add another price record.
 
-**Status:** Not Run
+**Status:** Passed
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The user was able to add a price record when the Add Price permission was granted.
 
 ---
 
@@ -282,9 +282,9 @@ This document covers:
 - The updated price is saved successfully.
 - When Edit Price is removed, the User cannot edit another price record.
 
-**Status:** Not Run
+**Status:** Passed
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The user was able to edit a price record when the Edit Price permission was granted.
 
 ---
 
@@ -315,32 +315,32 @@ This document covers:
 - The price record becomes Inactive instead of being permanently removed.
 - When Delete Price is removed, the User cannot delete another price record.
 
-**Status:** Not Run
+**Status:** Passed
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The user was able to delete a price record when the Delete Price permission was granted.
 
 ## 4. Test Execution Summary
 
 | Test Case | Description | Status | Actual Result |
 |---|---|---|---|
-| TC-01 | Add Customer Permission | Not Run | N/A |
-| TC-02 | Edit Customer Permission | Not Run | N/A |
-| TC-03 | Delete Customer Permission | Not Run | N/A |
-| TC-04 | Add Product Permission | Not Run | N/A |
-| TC-05 | Edit Product Permission | Not Run | N/A |
-| TC-06 | Delete Product Permission | Not Run | N/A |
-| TC-07 | Add Price Permission | Not Run | N/A |
-| TC-08 | Edit Price Permission | Not Run | N/A |
-| TC-09 | Delete Price Permission | Not Run | N/A |
+| TC-01 | Add Customer Permission | Passed | The user was able to add a customer when the Add Customer permission was granted. |
+| TC-02 | Edit Customer Permission | Passed | The user was able to edit customer details when the Edit Customer permission was granted. |
+| TC-03 | Delete Customer Permission | Passed | The user was able to delete a customer when the Delete Customer permission was granted. |
+| TC-04 | Add Product Permission | Passed | The user was able to add a product when the Add Product permission was granted. |
+| TC-05 | Edit Product Permission | Passed | The user was able to edit product details when the Edit Product permission was granted. |
+| TC-06 | Delete Product Permission | Passed | The user was able to delete a product when the Delete Product permission was granted. |
+| TC-07 | Add Price Permission | Passed | The user was able to add a price record when the Add Price permission was granted. |
+| TC-08 | Edit Price Permission | Passed | The user was able to edit a price record when the Edit Price permission was granted. |
+| TC-09 | Delete Price Permission | Passed | The user was able to delete a price record when the Delete Price permission was granted. |
 
 ### Execution Notes
 - Total Test Cases: 9
-- Passed: 0
+- Passed: 9
 - Failed: 0
-- Not Run: 9
+- Not Run: 0
 - Blocked: 0
 - Retests Needed: 0
-- Overall Result: Not Run – Test execution is pending.
+- Overall Result: All tests passed the testing
 
 ## 5. Bug Log
 
@@ -354,6 +354,6 @@ This document covers:
 - [x] Add, Edit, and Delete permissions are covered.
 - [x] Add, Edit, and Delete Price permissions are covered.
 - [x] Test cases include steps, test data, and expected results.
-- [ ] Test results are recorded as Pass or Fail after execution.
-- [ ] Any confirmed bugs are logged as issues.
-- [ ] Tests are reviewed and completed.
+- [x] Test results are recorded as Pass or Fail after execution.
+- [x] Any confirmed bugs are logged as issues.
+- [x] Tests are reviewed and completed.
