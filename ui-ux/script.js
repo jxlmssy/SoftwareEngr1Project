@@ -1949,6 +1949,9 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
 
     // REGISTER FORM 
     const registerMessage = document.getElementById("registerMessage");
+    const resendRegistrationConfirmation = document.getElementById("resendRegistrationConfirmation");
+    const resendRegistrationMessage = document.getElementById("resendRegistrationMessage");
+    let pendingConfirmationEmail = "";
 
     // Validates email, password and confirmation, then calls /register.
     // New accounts typically wait for admin approval before they can log in.
@@ -1994,11 +1997,17 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             if (!r.ok) {
                 registerMessage.textContent = r.data.error || "Registration failed.";
                 registerMessage.className = "form-message error";
+                if (r.data.confirmationPending) {
+                    pendingConfirmationEmail = email;
+                    resendRegistrationConfirmation.classList.remove("hidden");
+                }
                 return;
             }
 
             registerMessage.textContent = r.data.message;
             registerMessage.className = "form-message success";
+            pendingConfirmationEmail = email;
+            resendRegistrationConfirmation.classList.remove("hidden");
             document.getElementById("registerForm").reset();
             clearErrors(registerFields);
 
@@ -2006,6 +2015,35 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             console.error("Registration error:", error);
             registerMessage.textContent = "Unable to connect to the server.";
             registerMessage.className = "form-message error";
+        }
+    });
+
+    document.getElementById("registerEmail").addEventListener("input", () => {
+        if (pendingConfirmationEmail &&
+            document.getElementById("registerEmail").value.trim() !== pendingConfirmationEmail) {
+            pendingConfirmationEmail = "";
+            resendRegistrationConfirmation.classList.add("hidden");
+            resendRegistrationMessage.textContent = "";
+        }
+    });
+
+    document.getElementById("resendRegistrationConfirmationBtn").addEventListener("click", async event => {
+        if (!pendingConfirmationEmail) return;
+        const button = event.currentTarget;
+        button.disabled = true;
+        resendRegistrationMessage.textContent = "";
+        resendRegistrationMessage.className = "form-message";
+        try {
+            const r = await post("/resend-signup-confirmation", { email: pendingConfirmationEmail });
+            resendRegistrationMessage.textContent = r.data.message ||
+                (r.data.error || "Unable to resend the confirmation email.");
+            resendRegistrationMessage.className = "form-message " + (r.ok ? "success" : "error");
+        } catch (error) {
+            console.error("Signup confirmation resend error:", error);
+            resendRegistrationMessage.textContent = "Unable to connect to the server.";
+            resendRegistrationMessage.className = "form-message error";
+        } finally {
+            button.disabled = false;
         }
     });
 

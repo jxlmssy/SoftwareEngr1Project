@@ -190,6 +190,10 @@ body { font-family: 'Inter Variable', 'Inter', sans-serif; background-color: #0b
 .form-message { margin-top: 12px; font-size: 12px; text-align: center; }
 .form-message.success { color: #23834d; }
 .form-message.error { color: #d93045; }
+.resend-confirmation { margin-top: 10px; color: #6d7082; font-size: 12px; text-align: center; }
+.resend-confirmation button { padding: 0; border: 0; background: none; color: #252ca5; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+.resend-confirmation button:disabled { opacity: 0.6; cursor: wait; }
+.resend-confirmation .form-message { margin: 6px 0 0; }
 
 .or-divider { display: flex; align-items: center; gap: 12px; margin: 24px 0 16px; color: #999cad; font-size: 10px; font-weight: 600; letter-spacing: 1px; }
 .or-divider::before, .or-divider::after { content: ""; flex: 1; height: 1px; background: #e6e7ed; }

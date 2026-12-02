@@ -222,9 +222,8 @@ app.get("/api/test", async (req, res) => {
     res.json({ success: true, message: "Node.js connected to Supabase!", data });
 });
  
-// Self-registration. Creates the Supabase auth user (email auto-confirmed).
-// The account then waits for admin approval before it can log in
-// (the app_users profile row is presumably created by a database trigger).
+// Self-registration uses Supabase's normal sign-up flow to send a confirmation email.
+// The account then waits for admin approval before it can log in.
 app.post("/api/register", async (req, res) => {
     const { email, password } = req.body;
  
@@ -232,21 +231,56 @@ app.post("/api/register", async (req, res) => {
     if (password.length < 8) return res.status(400).json({ error: "Password must be at least 8 characters." });
  
     try {
-        const { data, error } = await admin.auth.admin.createUser({
+        const { data, error } = await authClient.auth.signUp({
             email,
-            password,
-            email_confirm: true
+            password
         });
  
-        if (error) return res.status(400).json({ error: error.message });
- 
+        if (error) {
+            console.error("Registration error:", error);
+            const emailSendFailed = /email|smtp|mail|send|confirmation/i.test(error.message || "");
+            return res.status(error.status === 429 ? 429 : 400).json({
+                error: emailSendFailed
+                    ? "Unable to send the confirmation email. Verify Supabase Auth email settings and try again."
+                    : error.message,
+                confirmationPending: emailSendFailed
+            });
+        }
+        if (!data.user) return res.status(502).json({ error: "Registration did not return a user. Please try again." });
+
         res.status(201).json({
-            message: "Registration successful. Your account is pending approval.",
+            message: `A confirmation email was sent to ${email}. Confirm your email before signing in. Your account will then wait for admin approval.`,
             user: { id: data.user.id, email }
         });
     } catch (err) {
         console.error("Registration error:", err);
         res.status(500).json({ error: "Server error during registration." });
+    }
+});
+
+app.post("/api/resend-signup-confirmation", async (req, res) => {
+    const email = typeof req.body.email === "string" ? req.body.email.trim() : "";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ error: "Enter a valid email address." });
+    }
+
+    try {
+        const { error } = await authClient.auth.resend({ type: "signup", email });
+        if (error) {
+            console.error("Signup confirmation resend error:", error);
+            if (/already confirmed/i.test(error.message || "")) {
+                return res.status(409).json({ error: "This email is already confirmed. You can sign in." });
+            }
+            return res.status(error.status === 429 ? 429 : 502).json({
+                error: error.status === 429
+                    ? "Too many resend attempts. Please wait before trying again."
+                    : "Supabase could not send the confirmation email. Verify Auth email/SMTP settings and try again."
+            });
+        }
+        res.json({ message: "If this account needs confirmation, a new email has been sent." });
+    } catch (err) {
+        console.error("Signup confirmation resend error:", err);
+        res.status(500).json({ error: "Unable to resend the confirmation email. Please try again later." });
     }
 });
  
