@@ -1,4 +1,3 @@
-
 document.addEventListener("DOMContentLoaded", function () {
     // Base path for every API call
     const API = "/api";
@@ -81,6 +80,9 @@ document.addEventListener("DOMContentLoaded", function () {
     let firstLoginMode = false;      // true when a user must set a new password right after logging in
     let resetFlow = "request";       // reset-password step: "request" -> "verify" -> "recovery" -> "complete" (or "first-login")
     let recoveryAccessToken = "";    // temporary token returned after the emailed code is verified
+    let resetChallengeToken = "";
+    let resetCodeCountdownInterval = null;
+    let resetCodeDeadline = 0;
 
     // Pairs of (input id, error element id), used for bulk validation/clearing
     const signInFields = [{ input: "signInEmail", error: "signInEmailError" }, { input: "signInPassword", error: "signInPasswordError" }];
@@ -169,8 +171,76 @@ document.addEventListener("DOMContentLoaded", function () {
         authModalOverlay.classList.add("hidden");
         document.body.style.overflow = "";
         clearErrors([...signInFields, ...registerFields, ...resetFields]);
+        clearResetCodeChallenge();
         recoveryAccessToken = "";
         if (!firstLoginMode) resetFlow = "request";
+    }
+
+    function clearResetCodeChallenge() {
+        if (resetCodeCountdownInterval !== null) {
+            clearInterval(resetCodeCountdownInterval);
+            resetCodeCountdownInterval = null;
+        }
+        resetChallengeToken = "";
+        resetCodeDeadline = 0;
+        const countdown = document.getElementById("resetCodeCountdown");
+        countdown.textContent = "";
+        countdown.classList.remove("expired");
+    }
+
+    function expirePasswordResetCode() {
+        clearResetCodeChallenge();
+        document.getElementById("resetCode").value = "";
+        document.getElementById("resetCode").disabled = true;
+        document.getElementById("resetSubmitButton").disabled = true;
+        const countdown = document.getElementById("resetCodeCountdown");
+        countdown.textContent = "Code expired. Request a new code.";
+        countdown.classList.add("expired");
+        resetMessage.textContent = "Your code has expired. Request a new code.";
+        resetMessage.className = "form-message error";
+    }
+
+    function startResetCodeCountdown(data) {
+        clearResetCodeChallenge();
+        const issuedAt = Number(data && data.issued_at);
+        const expiresAt = Number(data && data.expires_at);
+        const duration = expiresAt - issuedAt;
+        const codeInput = document.getElementById("resetCode");
+        const submitButton = document.getElementById("resetSubmitButton");
+        const countdown = document.getElementById("resetCodeCountdown");
+
+        if (!data || typeof data.reset_challenge !== "string" || !data.reset_challenge ||
+            !Number.isSafeInteger(issuedAt) ||
+            !Number.isSafeInteger(expiresAt) ||
+            duration <= 0) {
+            resetMessage.textContent = "Unable to start the code expiration timer. Request a new code.";
+            resetMessage.className = "form-message error";
+            codeInput.disabled = true;
+            submitButton.disabled = true;
+            return false;
+        }
+
+        resetChallengeToken = data.reset_challenge;
+        resetCodeDeadline = performance.now() + duration;
+        codeInput.value = "";
+        codeInput.disabled = false;
+        submitButton.disabled = false;
+        countdown.classList.remove("expired");
+
+        const updateCountdown = () => {
+            const remaining = Math.max(0, resetCodeDeadline - performance.now());
+            const totalSeconds = Math.ceil(remaining / 1000);
+            const minutes = Math.floor(totalSeconds / 60);
+            const seconds = String(totalSeconds % 60).padStart(2, "0");
+            countdown.textContent = `Code expires in ${minutes}:${seconds}`;
+
+            if (remaining > 0) return;
+            expirePasswordResetCode();
+        };
+
+        updateCountdown();
+        resetCodeCountdownInterval = setInterval(updateCountdown, 1000);
+        return true;
     }
 
     // Show only one of: sign in / register / reset password
@@ -186,6 +256,7 @@ document.addEventListener("DOMContentLoaded", function () {
     // Reuses the reset-password screen to force a new password on first login
     // (e.g. when an admin created the account with a temporary password).
     function showFirstLoginPassword() {
+        clearResetCodeChallenge();
         openModal(resetScreen);
         firstLoginMode = true;
         resetFlow = "first-login";
@@ -206,17 +277,20 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // Reset step 1: ask for the email so a verification code can be sent
     function showResetRequest() {
+        clearResetCodeChallenge();
         firstLoginMode = false;
         resetFlow = "request";
         recoveryAccessToken = "";
         document.getElementById("resetEmail").readOnly = false;
         document.getElementById("resetEmailGroup").classList.remove("hidden");
         document.getElementById("resetCodeGroup").classList.add("hidden");
+        document.getElementById("resetCode").disabled = false;
+        document.getElementById("resetSubmitButton").disabled = false;
         document.getElementById("newPasswordGroup").classList.add("hidden");
         document.getElementById("confirmNewPasswordGroup").classList.add("hidden");
         document.getElementById("resetSubmitButton").classList.remove("hidden");
         document.getElementById("resetHeading").textContent = "Reset password";
-        document.getElementById("resetSubtitle").textContent = "Enter your email address and we'll send you an eight-digit verification code.";
+        document.getElementById("resetSubtitle").textContent = "Enter your email address and we'll send you a six-digit verification code.";
         document.getElementById("resetSubmitButton").textContent = "Send Code";
         resetMessage.textContent = "";
         resetMessage.className = "form-message";
@@ -227,10 +301,12 @@ document.addEventListener("DOMContentLoaded", function () {
     function showResetCode() {
         resetFlow = "verify";
         document.getElementById("resetHeading").textContent = "Reset your password";
-        document.getElementById("resetSubtitle").textContent = "Enter the eight-digit code sent to your email.";
+        document.getElementById("resetSubtitle").textContent = "Enter the six-digit code sent to your email.";
         document.getElementById("resetEmail").readOnly = true;
         document.getElementById("resetEmailGroup").classList.remove("hidden");
         document.getElementById("resetCodeGroup").classList.remove("hidden");
+        document.getElementById("resetCode").disabled = false;
+        document.getElementById("resetSubmitButton").disabled = false;
         document.getElementById("newPasswordGroup").classList.add("hidden");
         document.getElementById("confirmNewPasswordGroup").classList.add("hidden");
         document.getElementById("resetSubmitButton").classList.remove("hidden");
@@ -239,6 +315,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // Reset step 3: code accepted -> let the user pick a new password
     function showVerifiedResetPassword() {
+        clearResetCodeChallenge();
         resetFlow = "recovery";
         document.getElementById("resetHeading").textContent = "Choose a new password";
         document.getElementById("resetSubtitle").textContent = "Enter and confirm your new password to finish resetting your account.";
@@ -248,6 +325,7 @@ document.addEventListener("DOMContentLoaded", function () {
         document.getElementById("newPasswordGroup").classList.remove("hidden");
         document.getElementById("confirmNewPasswordGroup").classList.remove("hidden");
         document.getElementById("resetSubmitButton").classList.remove("hidden");
+        document.getElementById("resetSubmitButton").disabled = false;
         document.getElementById("resetSubmitButton").textContent = "Reset Password";
         resetMessage.textContent = "";
         resetMessage.className = "form-message";
@@ -257,7 +335,7 @@ document.addEventListener("DOMContentLoaded", function () {
     // MODULE ACCESS (which sidebar modules a user may see)
 
     // All roles only see modules listed in their profile (/me -> modules).
-    // Elements carry a
+    // Elements carry a data-module-access attribute holding the module id.
 async function applyModuleAccess(userDetails) {
     const requestId = ++moduleAccessRequest;
     document.querySelectorAll("[data-module-access]").forEach(el => el.classList.add("hidden"));
@@ -393,23 +471,54 @@ function updateProductActionVisibility() {
             (p.module === undefined || currentUserModules.has(p.module));
     }
 
+    const PAGE_DATA_CACHE_TTL = 30000;
+    const pageDataCache = new Map();
+
+    function pageDataCacheKey(page, pageNumber) {
+        const searchId = page === "customers" ? "customerSearch"
+            : page === "products" ? "productSearch"
+                : "hrSearch";
+        const statusId = page === "customers" ? "customerStatus"
+            : page === "products" ? "productStatus"
+                : "hrStatus";
+        const search = document.getElementById(searchId).value.trim();
+        const status = document.getElementById(statusId).value;
+        const tab = page === "hr" ? hrTab : "";
+        return JSON.stringify([page, tab, search, status, pageNumber]);
+    }
+
+    function hasFreshPageData(page, pageNumber) {
+        const loadedAt = pageDataCache.get(pageDataCacheKey(page, pageNumber));
+        return loadedAt !== undefined && Date.now() - loadedAt < PAGE_DATA_CACHE_TTL;
+    }
+
+    function rememberPageData(key) {
+        pageDataCache.set(key, Date.now());
+    }
+
     // Use the permissions loaded at login; do not delay navigation with a refresh request.
     function showDashboardPage(page) {
         if (!canViewPage(page)) page = "dashboard"; // fall back if not permitted
-        if (page !== "customers" && page !== "products") hideConnectionError();
+        if (page !== "customers" && page !== "products" && page !== "hr") hideConnectionError();
         document.querySelectorAll("[data-page-view]").forEach(el =>
             el.classList.toggle("hidden", el.dataset.pageView !== page));
         document.querySelector(".dash-page-title").textContent = PAGES[page].title;
         document.querySelectorAll("[data-dashboard-page]").forEach(b =>
             b.classList.toggle("active", b.dataset.dashboardPage === page));
         if (page === "users" && !usersLoaded) loadUsers();
-        if (page === "products") loadProducts(1);
-        else if (TABLE_PAGES[page] && !tablePagesLoaded[page]) loadTablePage(page);
+        if (page === "products") {
+            if (!hasFreshPageData("products", 1)) loadProducts(1);
+        } else if (page === "hr") {
+            if (!hasFreshPageData("hr", 1)) loadHr(1);
+        } else if (TABLE_PAGES[page] && !tablePagesLoaded[page]) {
+            loadTablePage(page);
+        }
 
-        if (page === "customers") loadCustomers(1);
+        if (page === "customers" && !hasFreshPageData("customers", 1)) loadCustomers(1);
     }
 
     let customerPage = 1, customerTimer, customerRequest = 0, editingCustno = null;
+    let customerLastRequestedAt = 0;
     let productPage = 1, productTimer, productRequest = 0, editingProdcode = null;
 const customerHeaders = () => ({
     "Content-Type": "application/json",
@@ -424,6 +533,10 @@ function hideConnectionError() {
 }
 
 function showConnectionError(moduleName, retryAction) {
+    if (navigator.onLine !== false) {
+        hideConnectionError();
+        return;
+    }
     document.getElementById("connectionErrorTitle").textContent = `Couldn't load ${moduleName}`;
     connectionRetryAction = retryAction;
     document.getElementById("connectionErrorToast").classList.remove("hidden");
@@ -440,8 +553,11 @@ window.addEventListener("offline", () => {
         showConnectionError("products", () => loadProducts(productPage));
     } else if (!document.getElementById("customersView").classList.contains("hidden")) {
         showConnectionError("customers", () => loadCustomers(customerPage));
+    } else if (!document.getElementById("hrView").classList.contains("hidden")) {
+        showConnectionError("human resources", () => loadHr(hrPage));
     }
 });
+window.addEventListener("online", hideConnectionError);
 
 function updateStatusFilter(filterId, status, counts) {
     const filter = document.getElementById(filterId);
@@ -457,6 +573,9 @@ function updateStatusFilter(filterId, status, counts) {
 
 async function loadCustomers(page) {
     const requestNo = ++customerRequest;
+    customerLastRequestedAt = Date.now();
+    const cacheKey = pageDataCacheKey("customers", page);
+    pageDataCache.delete(cacheKey);
     const tbody = customerEl("customersTableBody");
     hideConnectionError();
     const params = new URLSearchParams({
@@ -476,11 +595,12 @@ async function loadCustomers(page) {
 
         customerPage = data.page;
         const pages = Math.max(Math.ceil(data.total / data.pageSize), 1);
+        if (page > pages && data.total > 0) return loadCustomers(pages);
+        rememberPageData(cacheKey);
         customerEl("customerPageInfo").textContent = `Page ${data.page} of ${pages}`;
         customerEl("customerPrev").disabled = data.page <= 1;
         customerEl("customerNext").disabled = data.page >= pages;
         if (!data.rows.length) {
-            if (page > pages && data.total > 0) return loadCustomers(pages);
             if (!params.get("search") && customerEl("customerStatus").value === "active" && data.total === 0) {
                 setCustomerEmptyState(true);
                 tbody.replaceChildren();
@@ -667,6 +787,8 @@ customerEl("customerActionModal").addEventListener("click", event => {
 
 async function loadProducts(page) {
     const requestNo = ++productRequest;
+    const cacheKey = pageDataCacheKey("products", page);
+    pageDataCache.delete(cacheKey);
     const tbody = document.getElementById("productsTableBody");
     hideConnectionError();
     const params = new URLSearchParams({
@@ -691,11 +813,12 @@ async function loadProducts(page) {
 
         productPage = data.page;
         const pages = Math.max(Math.ceil(data.total / data.pageSize), 1);
+        if (page > pages && data.total > 0) return loadProducts(pages);
+        rememberPageData(cacheKey);
         document.getElementById("productPageInfo").textContent = `Page ${data.page} of ${pages}`;
         document.getElementById("productPrev").disabled = data.page <= 1;
         document.getElementById("productNext").disabled = data.page >= pages;
         if (!data.rows.length) {
-            if (page > pages && data.total > 0) return loadProducts(pages);
             if (!params.get("search") && data.productCount === 0) {
                 tbody.replaceChildren();
                 setProductEmptyState(true);
@@ -899,8 +1022,10 @@ async function loadPriceHistory() {
         ["active", "inactive", "all"].forEach(status => {
             const count = status === "all" ? data.counts.all : data.counts[status];
             const button = document.querySelector(`[data-price-status="${status}"]`);
-            button.textContent = `${status[0].toUpperCase()}${status.slice(1)} (${count})`;
-            button.classList.toggle("active", activePriceStatus === status);
+            button.textContent = `${status.charAt(0).toUpperCase()}${status.slice(1)} (${count})`;
+            const isActive = activePriceStatus === status;
+            button.classList.toggle("active", isActive);
+            button.setAttribute("aria-pressed", String(isActive));
         });
         body.replaceChildren();
         if (!data.rows.length) {
@@ -1204,6 +1329,554 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     if (event.target === document.getElementById("priceActionModal")) closePriceActionConfirmation();
 });
 
+    // =====================================================================
+    // HUMAN RESOURCES: Employees / Jobs / Departments + Job History
+    // One config object (HR_TABS) drives all three tabs, so the table,
+    // add/edit form, delete/restore dialog and filters are written once.
+    // If your API uses different routes or field names, change them here.
+    // =====================================================================
+    const hrEl = id => document.getElementById(id);
+    const hrHasRight = right => currentUserModules.has(3) && currentUserRights.has(right);
+    const hrIsAdmin = () => ["admin", "superadmin"].includes(currentUserRole);
+    const hrDate = v => v ? String(v).slice(0, 10) : "";
+    const hrMoney = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" });
+    const hrEnc = encodeURIComponent;
+
+    const HR_TABS = {
+        employee: {
+            title: "Employees", name: "Employee", noun: "employee", endpoint: "/employee", key: "empno",
+            rights: { add: "hr_employee_add", edit: "hr_employee_edit", del: "hr_employee_delete" },
+            addLabel: "+ Add Employee", placeholder: "Search employee...",
+            addSub: "To add employee, fill out the following.", editSub: "To edit employee, fill out the following.",
+            saveLabel: "Save Employee", updateLabel: "Update edit",
+            cols: [
+                ["Emp No", "empno"], ["Last Name", "lastname"], ["First Name", "firstname"],
+                ["Gender", r => (r.gender || "").trim()],
+                ["Birth Date", r => hrDate(r.birthdate)],
+                ["Hire Date", r => hrDate(r.hiredate)],
+                ["Sep Date", r => hrDate(r.sepdate), "dash"]
+            ],
+            label: r => `${r.empno} · ${r.firstname || ""} ${r.lastname || ""}`.trim(),
+            fields: [
+                { name: "empno", label: "Employee Number", placeholder: "e.g. E0001", maxlength: 5, lock: true },
+                { name: "gender", label: "Gender", type: "select", placeholder: "Select gender", options: [["F", "Female"], ["M", "Male"]] },
+                { name: "firstname", label: "First Name", placeholder: "Enter first name" },
+                { name: "lastname", label: "Last Name", placeholder: "Enter last name" },
+                { name: "birthdate", label: "Birth Date", type: "date" },
+                { name: "hiredate", label: "Hire Date", type: "date" },
+                { name: "sepdate", label: "Separation Date", type: "date", optional: true, full: true }
+            ]
+        },
+        job: {
+            title: "Jobs", name: "Job", noun: "job", endpoint: "/job", key: "jobcode",
+            rights: { add: "hr_job_add", edit: "hr_job_edit", del: "hr_job_delete" },
+            addLabel: "+ Add Job", placeholder: "Search jobs...",
+            addSub: "To add job details, fill out the following.", editSub: "To edit job details, fill out the following.",
+            saveLabel: "Save", updateLabel: "Update Job",
+            cols: [["Job No", "jobcode"], ["Description", "jobdesc"]],
+            label: r => `${r.jobcode} · ${r.jobdesc || ""}`,
+            fields: [
+                { name: "jobcode", label: "Job Code", placeholder: "e.g. J0001", maxlength: 5, lock: true, full: true },
+                { name: "jobdesc", label: "Job Description", placeholder: "Enter job description", full: true }
+            ]
+        },
+        department: {
+            title: "Departments", name: "Department", noun: "department", endpoint: "/department", key: "deptcode",
+            rights: { add: "hr_department_add", edit: "hr_department_edit", del: "hr_department_delete" },
+            addLabel: "+ Add Departments", placeholder: "Search departments...",
+            addSub: "To add department details, fill out the following.", editSub: "To edit department details, fill out the following.",
+            saveLabel: "Save", updateLabel: "Update Department",
+            cols: [["Dept No", "deptcode"], ["Description", "deptname"]],
+            label: r => `${r.deptcode} · ${r.deptname || ""}`,
+            fields: [
+                { name: "deptcode", label: "Department Code", placeholder: "e.g. D0001", maxlength: 5, lock: true, full: true },
+                { name: "deptname", label: "Department Description", placeholder: "Enter department description", full: true }
+            ]
+        }
+    };
+
+    let hrTab = "employee", hrPage = 1, hrTimer, hrRequest = 0;
+
+    // Stamp text: "CREATED system\n10/25/2026, 2:06:00 AM" (works for dates or "ADD/EDIT/DELETE ..." strings)
+    function hrStamp(stamp, deleted) {
+        if (deleted) return formatInactiveStamp(stamp);
+        const t = String(stamp || "");
+        if (!t) return "";
+        if (!isNaN(new Date(t))) return fmtStamp(t);
+        return t.replace(/^ADD /, "CREATED ").replace(/^EDIT /, "EDITED ")
+            .replace(/ (\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4}) /, "\n$1 ");
+    }
+
+    function hrButton(label, action, onClick) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "user-action-btn";
+        b.dataset.hrAction = action;
+        b.textContent = label;
+        b.addEventListener("click", onClick);
+        return b;
+    }
+
+    function hrCell(col, row) {
+        const v = typeof col[1] === "function" ? col[1](row) : row[col[1]];
+        const td = document.createElement("td");
+        if (col[2] === "dash" && !v) {
+            const line = document.createElement("span");
+            line.className = "hr-dash";
+            td.append(line);
+        } else td.textContent = v == null ? "" : String(v).trim();
+        return td;
+    }
+
+    function hrRenderHead(cfg) {
+        const tr = document.createElement("tr");
+        const titles = [...cfg.cols.map(c => c[0]), "Status", "Stamp", "Actions"];
+        titles.forEach((title, i) => {
+            const th = document.createElement("th");
+            if (i === titles.length - 1) th.id = "hrActionHeader";
+            const s = document.createElement("span");
+            s.textContent = title;
+            th.append(s);
+            tr.append(th);
+        });
+        hrEl("hrTableHead").replaceChildren(tr);
+    }
+
+    async function loadHr(page) {
+        const cfg = HR_TABS[hrTab];
+        const requestNo = ++hrRequest;
+        const cacheKey = pageDataCacheKey("hr", page || 1);
+        pageDataCache.delete(cacheKey);
+        const tbody = hrEl("hrTableBody");
+        const colSpan = cfg.cols.length + 3;
+        hideConnectionError();
+        hrRenderHead(cfg);
+        hrEl("hrSectionTitle").textContent = cfg.title;
+        hrEl("hrSearch").placeholder = cfg.placeholder;
+        const addBtn = hrEl("hrAddBtn");
+        addBtn.textContent = cfg.addLabel;
+        addBtn.classList.toggle("hidden", !hrHasRight(cfg.rights.add));
+        const params = new URLSearchParams({
+            search: hrEl("hrSearch").value.trim(),
+            status: hrEl("hrStatus").value,
+            page: page || 1
+        });
+        if (!tbody.children.length) setTableState(tbody, "Loading...", colSpan);
+        try {
+            const res = await fetch(API + cfg.endpoint + "?" + params, { headers: customerHeaders() });
+            const data = await res.json();
+            if (requestNo !== hrRequest) return;
+            if (!res.ok) return setTableState(tbody, data.error || "Unable to load data.", colSpan);
+            updateStatusFilter("hrStatusFilter", params.get("status"), data.counts);
+            hrPage = data.page || 1;
+            const pages = Math.max(Math.ceil(data.total / (data.pageSize || data.total || 1)), 1);
+            if ((page || 1) > pages && data.total > 0) return loadHr(pages);
+            rememberPageData(cacheKey);
+            hrEl("hrPageInfo").textContent = `Page ${hrPage} of ${pages}`;
+            hrEl("hrPrev").disabled = hrPage <= 1;
+            hrEl("hrNext").disabled = hrPage >= pages;
+            hrEl("hrListToolbar").classList.toggle("hidden", pages <= 1);
+            if (!data.rows || !data.rows.length) {
+                return setTableState(tbody, "No records found.", colSpan);
+            }
+            let anyActions = false;
+            tbody.replaceChildren(...data.rows.map(r => {
+                const tr = document.createElement("tr");
+                tr.classList.toggle("inactive-row", Boolean(r.is_deleted));
+                cfg.cols.forEach(c => tr.append(hrCell(c, r)));
+                tr.append(statusCell(r.is_deleted ? "inactive" : "active"));
+                const stamp = createUserCell(hrStamp(r.stamp, r.is_deleted), "hr-stamp");
+                tr.append(stamp);
+                const td = document.createElement("td");
+                td.className = "hr-action-cell";
+                const box = document.createElement("div");
+                box.className = "hr-actions";
+                if (r.is_deleted) {
+                    if (hrIsAdmin()) box.append(hrButton("Restore", "restore", () => hrConfirmEntity(cfg, r, true)));
+                } else {
+                    if (cfg === HR_TABS.employee && hrHasRight("hr_jobhist_view")) box.append(hrButton("History", "history", () => openJobHistory(r)));
+                    if (hrHasRight(cfg.rights.edit)) box.append(hrButton("Edit ✎", "edit", () => hrOpenEntityForm(cfg, r)));
+                    if (hrHasRight(cfg.rights.del)) box.append(hrButton("Delete", "delete", () => hrConfirmEntity(cfg, r, false)));
+                }
+                if (box.childElementCount) anyActions = true; else td.classList.add("hidden");
+                td.append(box);
+                tr.append(td);
+                return tr;
+            }));
+            hrEl("hrActionHeader").classList.toggle("hidden", !anyActions);
+        } catch (err) {
+            if (requestNo !== hrRequest) return;
+            console.error("Load HR error:", err);
+            if (!tbody.children.length || tbody.querySelector(".users-table-state")) {
+                setTableState(tbody, "Unable to connect to the server.", colSpan);
+            }
+            showConnectionError("human resources", () => loadHr(page));
+        }
+    }
+
+    // ---- Generic add/edit form (fields are built from the config) ----
+    let hrFormCtx = null;
+
+    function hrOpenForm(o) {
+        hrFormCtx = o.ctx;
+        hrEl("hrFormTitle").textContent = o.title;
+        hrEl("hrFormSubtitle").textContent = o.subtitle;
+        hrEl("hrFormSubmitBtn").textContent = o.submit;
+        hrEl("hrFormMessage").textContent = "";
+        hrEl("hrFormFields").replaceChildren(...o.fields.map(f => {
+            const group = document.createElement("div");
+            group.className = "form-group" + (f.full ? " full" : "");
+            const label = document.createElement("label");
+            label.htmlFor = "hrf_" + f.name;
+            label.textContent = f.label;
+            if (f.optional) {
+                const hint = document.createElement("small");
+                hint.textContent = " (optional)";
+                label.append(hint);
+            }
+            let input;
+            if (f.type === "select") {
+                input = document.createElement("select");
+                input.append(new Option(f.placeholder || "Select", ""));
+                (f.options || []).forEach(([v, t]) => input.append(new Option(t, v)));
+            } else {
+                input = document.createElement("input");
+                input.type = f.type || "text";
+                if (f.placeholder) input.placeholder = f.placeholder;
+                if (f.maxlength) input.maxLength = f.maxlength;
+                if (f.step) { input.step = f.step; input.min = f.min; }
+            }
+            input.id = "hrf_" + f.name;
+            input.name = f.name;
+            input.required = !f.optional;
+            const val = o.values[f.name];
+            if (val != null) input.value = f.type === "date" ? hrDate(val) : String(val).trim();
+            if (f.readonly || (f.lock && o.ctx.editing)) input.readOnly = true;
+            group.append(label, input);
+            return group;
+        }));
+        hrEl("hrFormModal").classList.remove("hidden");
+    }
+
+    function closeHrForm() {
+        hrFormCtx = null;
+        hrEl("hrFormModal").classList.add("hidden");
+    }
+
+    function hrOpenEntityForm(cfg, row) {
+        const editing = Boolean(row);
+        if (!hrHasRight(editing ? cfg.rights.edit : cfg.rights.add)) return;
+        hrOpenForm({
+            title: `${editing ? "Edit" : "Add"} ${cfg.name}`,
+            subtitle: editing ? cfg.editSub : cfg.addSub,
+            submit: editing ? cfg.updateLabel : cfg.saveLabel,
+            fields: cfg.fields,
+            values: row || {},
+            ctx: { kind: "entity", cfg, editing: editing ? row[cfg.key] : null }
+        });
+    }
+
+    hrEl("hrForm").addEventListener("submit", async e => {
+        e.preventDefault();
+        const ctx = hrFormCtx;
+        if (!ctx) return;
+        const body = {};
+        hrEl("hrFormFields").querySelectorAll("[name]").forEach(input => {
+            const value = input.value.trim();
+            body[input.name] = value === "" && !input.required ? null : value;
+        });
+        let url, after;
+        if (ctx.kind === "entity") {
+            url = API + ctx.cfg.endpoint + (ctx.editing ? "/" + hrEnc(ctx.editing) : "");
+            after = async () => {
+                if (!ctx.editing) {
+                    hrEl("hrSearch").value = "";
+                    hrEl("hrStatus").value = "active";
+                    updateStatusFilter("hrStatusFilter", "active");
+                }
+                await loadHr(ctx.editing ? hrPage : 1);
+            };
+        } else {
+            url = API + "/employee/" + hrEnc(ctx.empno) + "/jobhistory" + (ctx.editing ? "/" + hrEnc(ctx.editing) : "");
+            after = () => loadJobHistory();
+        }
+        const submit = hrEl("hrFormSubmitBtn");
+        submit.disabled = true;
+        try {
+            const res = await fetch(url, {
+                method: ctx.editing ? "PUT" : "POST",
+                headers: customerHeaders(),
+                body: JSON.stringify(body)
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                hrEl("hrFormMessage").textContent = data.error || "Unable to save.";
+                return;
+            }
+            closeHrForm();
+            await after();
+        } catch (err) {
+            console.error("Save HR error:", err);
+            hrEl("hrFormMessage").textContent = "Unable to connect to the server.";
+        } finally {
+            submit.disabled = false;
+        }
+    });
+
+    // ---- Generic delete / restore confirmation ----
+    let hrPendingAction = null;
+
+    function hrOpenConfirm(o) {
+        hrPendingAction = o;
+        hrEl("hrActionTitle").textContent = o.title;
+        hrEl("hrActionDescription").textContent = o.desc;
+        hrEl("hrActionMessage").textContent = "";
+        const btn = hrEl("confirmHrActionBtn");
+        btn.textContent = o.restore ? "Restore" : "Delete";
+        btn.classList.toggle("restore", o.restore);
+        btn.disabled = false;
+        hrEl("hrActionModal").classList.remove("hidden");
+    }
+
+    function closeHrConfirm() {
+        hrPendingAction = null;
+        hrEl("hrActionModal").classList.add("hidden");
+    }
+
+    async function submitHrConfirm() {
+        const o = hrPendingAction;
+        if (!o) return;
+        const btn = hrEl("confirmHrActionBtn");
+        btn.disabled = true;
+        try {
+            const res = await fetch(o.url, { method: o.restore ? "POST" : "DELETE", headers: customerHeaders() });
+            const data = await res.json();
+            if (!res.ok) {
+                hrEl("hrActionMessage").textContent = data.error || "Unable to update status.";
+                return;
+            }
+            closeHrConfirm();
+            await o.done();
+        } catch (err) {
+            console.error("HR status update error:", err);
+            hrEl("hrActionMessage").textContent = "Unable to connect to the server.";
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    function hrConfirmEntity(cfg, row, restore) {
+        hrOpenConfirm({
+            title: `${restore ? "Restore" : "Delete"} ${cfg.noun}?`,
+            desc: restore
+                ? `${cfg.label(row)} will become Active again.`
+                : `${cfg.label(row)} will be marked Inactive. You can restore it later.`,
+            restore,
+            url: API + cfg.endpoint + "/" + hrEnc(row[cfg.key]) + (restore ? "/restore" : ""),
+            done: () => loadHr(hrPage)
+        });
+    }
+
+    // ---- Job History (opened from the Employees tab "History" button) ----
+    let hjEmp = null, hjStatus = "active", hjRequest = 0;
+    const hjLookup = { jobs: [], depts: [], job: new Map(), dept: new Map() };
+
+    // Loads every active row of a paginated list (used to fill the Job / Department dropdowns)
+    async function hrFetchAll(endpoint) {
+        const rows = [];
+        let page = 1, total = Infinity;
+        while (rows.length < total && page <= 50) {
+            const res = await fetch(API + endpoint + "?" + new URLSearchParams({ status: "active", search: "", page }), { headers: customerHeaders() });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || "Unable to load list.");
+            if (!data.rows || !data.rows.length) break;
+            rows.push(...data.rows);
+            total = data.total == null ? rows.length : data.total;
+            page++;
+        }
+        return rows;
+    }
+
+    async function hrLoadLookups() {
+        try {
+            const [jobs, depts] = await Promise.all([hrFetchAll("/job"), hrFetchAll("/department")]);
+            hjLookup.jobs = jobs;
+            hjLookup.depts = depts;
+            hjLookup.job = new Map(jobs.map(j => [j.jobcode, j.jobdesc]));
+            hjLookup.dept = new Map(depts.map(d => [d.deptcode, d.deptname]));
+        } catch (err) {
+            console.error("Load HR lists error:", err);
+        }
+    }
+
+    function openJobHistory(emp) {
+        if (!hrHasRight("hr_jobhist_view") || emp.is_deleted) return;
+        hjEmp = emp;
+        hjStatus = "active";
+        hrEl("hrHistoryTitle").textContent = "Job History";
+        hrEl("hrHistorySubtitle").textContent = `${emp.firstname || ""} ${emp.lastname || ""} - ${emp.empno}`.trim();
+        hrEl("hrHistoryMessage").textContent = "";
+        hrEl("hrHistoryModal").classList.remove("hidden");
+        hrLoadLookups().then(loadJobHistory);
+        loadJobHistory();
+    }
+
+    function closeJobHistory() {
+        hjRequest += 1;
+        hjEmp = null;
+        hrEl("hrHistoryModal").classList.add("hidden");
+    }
+
+    function hjStateRow(body, text) {
+        const row = document.createElement("tr");
+        const cell = document.createElement("td");
+        cell.colSpan = 7;
+        cell.className = "price-history-state";
+        cell.textContent = text;
+        row.append(cell);
+        body.replaceChildren(row);
+    }
+
+    async function loadJobHistory() {
+        if (!hjEmp) return;
+        const requestId = ++hjRequest;
+        const body = hrEl("hrHistoryBody");
+        hrEl("hrHistoryMessage").textContent = "";
+        hrEl("hrHistoryAddBtn").classList.toggle("hidden", !hrHasRight("hr_jobhist_add"));
+        if (!body.children.length || body.querySelector(".price-history-state")) hjStateRow(body, "Loading job history...");
+        try {
+            const res = await fetch(
+                API + "/employee/" + hrEnc(hjEmp.empno) + "/jobhistory?" + new URLSearchParams({ status: hjStatus }),
+                { headers: customerHeaders() }
+            );
+            const data = await res.json();
+            if (requestId !== hjRequest) return;
+            if (!res.ok) {
+                hrEl("hrHistoryMessage").textContent = data.error || "Unable to load job history.";
+                hjStateRow(body, data.error || "Unable to load job history.");
+                return;
+            }
+            ["active", "inactive", "all"].forEach(status => {
+                const btn = document.querySelector(`[data-hist-status="${status}"]`);
+                const count = data.counts ? data.counts[status] : 0;
+                btn.textContent = `status[0].toUpperCase(){status.slice(1)} (${count})`;
+                btn.classList.toggle("active", hjStatus === status);
+            });
+            if (!data.rows || !data.rows.length) return hjStateRow(body, "No job history.");
+            let anyActions = false;
+            body.replaceChildren(...data.rows.map(h => {
+                const row = document.createElement("tr");
+                const effdate = hrDate(h.effdate);
+                const job = `${h.jobcode} - ${h.jobdesc || hjLookup.job.get(h.jobcode) || ""}`.replace(/ - $/, "");
+                const dept = `${h.deptcode} - ${h.deptname || hjLookup.dept.get(h.deptcode) || ""}`.replace(/ - $/, "");
+                const actions = document.createElement("td");
+                actions.className = "price-history-actions";
+                if (h.is_deleted) {
+                    if (hrIsAdmin()) actions.append(createPriceActionButton("Restore", "restore", () => hjConfirm(h, true)));
+                } else {
+                    if (hrHasRight("hr_jobhist_add")) actions.append(createPriceActionButton("Edit ✎", "edit", () => hjOpenForm(h)));
+                    if (hrHasRight("hr_jobhist_delete")) actions.append(createPriceActionButton("Delete", "delete", () => hjConfirm(h, false)));
+                }
+                if (actions.childElementCount) anyActions = true; else actions.classList.add("hidden");
+                row.append(
+                    createPriceCell(effdate),
+                    createPriceCell(job),
+                    createPriceCell(dept),
+                    createPriceCell(h.salary == null ? "" : hrMoney.format(Number(h.salary)), "hr-salary"),
+                    createPriceStatusCell(h.is_deleted),
+                    createPriceCell(hrStamp(h.stamp, false).replace(/^DELETED/, "DELETED"), "price-history-stamp"),
+                    actions
+                );
+                return row;
+            }));
+            hrEl("hrHistoryActionHeader").classList.toggle("hidden", !anyActions);
+        } catch (err) {
+            if (requestId !== hjRequest) return;
+            console.error("Load job history error:", err);
+            hjStateRow(body, "Unable to connect to the server.");
+        }
+    }
+
+    function hjOpenForm(row) {
+        const editing = Boolean(row);
+        if (!hjEmp || !hrHasRight("hr_jobhist_add")) return;
+        const withCurrent = (list, codeKey, textKey, current) => {
+            const opts = list.map(x => [x[codeKey], `${x[codeKey]} - ${x[textKey]}`]);
+            if (current && !opts.some(o => o[0] === current)) opts.unshift([current, current]);
+            return opts;
+        };
+        hrOpenForm({
+            title: editing ? "Edit Job History" : "Add Job History",
+            subtitle: editing ? "To edit job history details, fill out the following." : "To add job history details, fill out the following.",
+            submit: editing ? "Update edit" : "Save",
+            fields: [
+                { name: "empno", label: "Employee Number", readonly: true, full: true },
+                { name: "effdate", label: "Effective Date", type: "date" },
+                { name: "salary", label: "Salary", type: "number", step: "0.01", min: "0.01", placeholder: "00,000.00" },
+                { name: "jobcode", label: "Job", type: "select", placeholder: "Select job", options: withCurrent(hjLookup.jobs, "jobcode", "jobdesc", row && row.jobcode) },
+                { name: "deptcode", label: "Department", type: "select", placeholder: "Select department", options: withCurrent(hjLookup.depts, "deptcode", "deptname", row && row.deptcode) }
+            ],
+            values: { ...(row || {}), empno: hjEmp.empno },
+            ctx: { kind: "jobhist", empno: hjEmp.empno, editing: editing ? hrDate(row.effdate) : null }
+        });
+    }
+
+    function hjConfirm(row, restore) {
+        hrOpenConfirm({
+            title: `${restore ? "Restore" : "Delete"} job history?`,
+            desc: restore ? "This job history will become Active again." : "This will be marked Inactive. You can restore it later.",
+            restore,
+            url: API + "/employee/" + hrEnc(hjEmp.empno) + "/jobhistory/" + hrEnc(hrDate(row.effdate)) + (restore ? "/restore" : ""),
+            done: () => loadJobHistory()
+        });
+    }
+
+    // ---- HR event wiring ----
+    hrEl("hrTabs").addEventListener("click", event => {
+        const btn = event.target.closest("[data-hr-tab]");
+        if (!btn || btn.dataset.hrTab === hrTab) return;
+        hrTab = btn.dataset.hrTab;
+        document.querySelectorAll("[data-hr-tab]").forEach(b => {
+            b.classList.toggle("active", b.dataset.hrTab === hrTab);
+            b.setAttribute("aria-selected", String(b.dataset.hrTab === hrTab));
+        });
+        hrEl("hrSearch").value = "";
+        hrEl("hrStatus").value = "active";
+        updateStatusFilter("hrStatusFilter", "active", { active: 0, inactive: 0, all: 0 });
+        hrEl("hrTableBody").replaceChildren();
+        clearTimeout(hrTimer);
+        loadHr(1);
+    });
+    hrEl("hrSearch").addEventListener("input", () => {
+        clearTimeout(hrTimer);
+        hrTimer = setTimeout(() => loadHr(1), 300);
+    });
+    hrEl("hrStatusFilter").addEventListener("click", event => {
+        const btn = event.target.closest("[data-status]");
+        if (!btn) return;
+        hrEl("hrStatus").value = btn.dataset.status;
+        updateStatusFilter("hrStatusFilter", btn.dataset.status);
+        clearTimeout(hrTimer);
+        loadHr(1);
+    });
+    hrEl("hrPrev").addEventListener("click", () => loadHr(hrPage - 1));
+    hrEl("hrNext").addEventListener("click", () => loadHr(hrPage + 1));
+    hrEl("hrAddBtn").addEventListener("click", () => hrOpenEntityForm(HR_TABS[hrTab]));
+
+    hrEl("closeHrFormBtn").addEventListener("click", closeHrForm);
+    hrEl("hrFormModal").addEventListener("click", e => { if (e.target === hrEl("hrFormModal")) closeHrForm(); });
+    hrEl("confirmHrActionBtn").addEventListener("click", submitHrConfirm);
+    hrEl("cancelHrActionBtn").addEventListener("click", closeHrConfirm);
+    hrEl("closeHrActionBtn").addEventListener("click", closeHrConfirm);
+    hrEl("hrActionModal").addEventListener("click", e => { if (e.target === hrEl("hrActionModal")) closeHrConfirm(); });
+    hrEl("closeHrHistoryBtn").addEventListener("click", closeJobHistory);
+    hrEl("hrHistoryModal").addEventListener("click", e => { if (e.target === hrEl("hrHistoryModal")) closeJobHistory(); });
+    hrEl("hrHistoryAddBtn").addEventListener("click", () => hjOpenForm());
+    document.querySelectorAll("[data-hist-status]").forEach(btn => btn.addEventListener("click", () => {
+        hjStatus = btn.dataset.histStatus;
+        loadJobHistory();
+    }));
+
     // USER MANAGEMENT: small UI helpers
 
     // Show a success/error banner above the users table (or hide it when text is empty)
@@ -1258,7 +1931,8 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
 }
 
 
-    // DATA TABLES (customers, products, sales, HR)
+    // DATA TABLES (customers, sales)
+    // (Human Resources has its own tabbed module above)
 
         const TABLE_PAGES = {
         customers: {
@@ -1277,20 +1951,6 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             cols: [
                 "id", "salesdate", "custno", "empno",
                 s => statusCell(s.is_deleted ? "inactive" : "active"),
-                "stamp"
-            ]
-        },
-        hr: {
-            endpoint: "/employee",
-            body: "hrTableBody",
-            cols: [
-                "empno",
-                e => createUserCell(((e.firstname || "") + " " + (e.lastname || "")).trim()), // full name
-                e => createUserCell((e.gender || "").trim()),
-                "birthdate",
-                "hiredate",
-                "sepdate",
-                e => statusCell(e.is_deleted ? "inactive" : "active"),
                 "stamp"
             ]
         }
@@ -1636,6 +2296,26 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     // Clear all dashboard state (used on login and logout) so the next
     // user never sees leftover data; always returns to the dashboard home.
     function resetDashboardState() {
+    pageDataCache.clear();
+    customerLastRequestedAt = 0;
+    customerRequest += 1;
+    productRequest += 1;
+    hrRequest += 1;
+    customerPage = 1;
+    productPage = 1;
+    hrPage = 1;
+    customerEl("customersTableBody").replaceChildren();
+    document.getElementById("productsTableBody").replaceChildren();
+    document.getElementById("hrTableBody").replaceChildren();
+    document.getElementById("hrTableHead").replaceChildren();
+    setCustomerEmptyState(false);
+    setProductEmptyState(false);
+    document.getElementById("hrListToolbar").classList.add("hidden");
+    Object.keys(tablePagesLoaded).forEach(page => {
+        tablePagesLoaded[page] = false;
+        document.getElementById(TABLE_PAGES[page].body).replaceChildren();
+        setPageEmptyState(page, false);
+    });
     usersLoaded = false;
     usersById = new Map();
     usersTableBody.replaceChildren();
@@ -1732,8 +2412,9 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     document.querySelectorAll("[data-dashboard-page]").forEach(b =>b.addEventListener("click", () => showDashboardPage(b.dataset.dashboardPage)));
     document.addEventListener("visibilitychange", () => {
         if (!document.hidden && !dashboardView.classList.contains("hidden") &&
-            !customerEl("customersView").classList.contains("hidden")) {
-            showDashboardPage("customers");
+            !customerEl("customersView").classList.contains("hidden") &&
+            Date.now() - customerLastRequestedAt > 30000) {
+            loadCustomers(customerPage);
         }
     });
 
@@ -1865,25 +2546,29 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         if (input) input.addEventListener("input", () => clearFieldError(f.input, f.error));
     });
 
-    // Reset code input: digits only, max 8 characters
+    // Reset code input: digits only, max 6 characters
     document.getElementById("resetCode").addEventListener("input", e => {
-        e.target.value = e.target.value.replace(/\D/g, "").slice(0, 8);
+        e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6);
     });
 
     // "Resend" link: requests a new verification code (only valid during the verify step)
     document.getElementById("resendCodeLink").addEventListener("click", async e => {
         e.preventDefault();
         if (resetFlow !== "verify") return;
+        if (e.currentTarget.getAttribute("aria-disabled") === "true") return;
         const email = document.getElementById("resetEmail").value.trim();
         const resendLink = e.currentTarget;
         resendLink.textContent = "Sending...";
         resendLink.setAttribute("aria-disabled", "true");
         try {
             const r = await post("/request-password-reset", { email });
-            resetMessage.textContent = r.ok
-                ? (r.data.message || "A verification code has been sent.")
-                : (r.data.error || "Unable to resend the code.");
-            resetMessage.className = "form-message " + (r.ok ? "success" : "error");
+            if (!r.ok) {
+                resetMessage.textContent = r.data.error || "Unable to resend the code.";
+                resetMessage.className = "form-message error";
+            } else if (startResetCodeCountdown(r.data)) {
+                resetMessage.textContent = r.data.message || "A verification code has been sent.";
+                resetMessage.className = "form-message success";
+            }
         } catch (err) {
             console.error("Password reset code resend error:", err);
             resetMessage.textContent = "Unable to connect to the server.";
@@ -2049,7 +2734,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
 
     //  RESET / FIRST-LOGIN PASSWORD FORM 
     // One form, several steps, chosen by `resetFlow`:
-    //   "request"            -> send an 8-digit code to the email
+    //   "request"            -> send a 6-digit code to the email
     //   "verify"             -> check the code, receive a recovery token
     //   "recovery"           -> set a new password using that token
     //   first-login mode     -> set a new password using the normal access token
@@ -2076,6 +2761,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
                 }
 
                 showResetCode();
+                if (!startResetCodeCountdown(r.data)) return;
                 resetMessage.textContent = r.data.message || "A verification code has been sent.";
                 resetMessage.className = "form-message success";
             } catch (err) {
@@ -2090,14 +2776,27 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         if (resetFlow === "verify") {
             const email = document.getElementById("resetEmail").value.trim();
             const code = document.getElementById("resetCode").value.trim();
-            if (!/^\d{8}$/.test(code)) {
-                setFieldError("resetCode", "resetCodeError", "Enter the eight-digit code from your email.");
+            if (!resetChallengeToken) {
+                resetMessage.textContent = "The verification code expired. Request a new code.";
+                resetMessage.className = "form-message error";
+                return;
+            }
+            if (!/^\d{6}$/.test(code)) {
+                setFieldError("resetCode", "resetCodeError", "Enter the six-digit code from your email.");
                 return;
             }
 
             try {
-                const r = await post("/verify-password-reset", { email, code });
+                const r = await post("/verify-password-reset", {
+                    email,
+                    code,
+                    reset_challenge: resetChallengeToken
+                });
                 if (!r.ok || !r.data.access_token) {
+                    if (r.status === 410) {
+                        expirePasswordResetCode();
+                        return;
+                    }
                     resetMessage.textContent = r.data.error || "The code could not be verified.";
                     resetMessage.className = "form-message error";
                     return;

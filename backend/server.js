@@ -1,5 +1,6 @@
 const express = require("express");
 const cors = require("cors");
+const crypto = require("crypto");
 // Loads SUPABASE_* keys from backend/.env, no matter which folder the server is
 // started from. If the file is missing (e.g. on a host), real env vars are used.
 require("dotenv").config({ path: require("path").join(__dirname, ".env") });
@@ -83,16 +84,6 @@ async function requireAuth(req, res, next) {
     next();
 }
 
-async function loadCurrentAuthUser(req, res) {
-    const { data, error } = await admin.auth.admin.getUserById(req.user.id);
-    if (error || !data.user) {
-        console.error("Current user permissions error:", error);
-        res.status(500).json({ error: "Unable to verify user permissions." });
-        return null;
-    }
-    return data.user;
-}
- 
 // Blocks access until the user has replaced their temporary password
 function requirePasswordSet(req, res, next) {
     if (req.profile.must_change_password) {
@@ -181,10 +172,7 @@ async function allowedRights(authUser) {
 // Blocks the route unless the given module is enabled for this user
 function requireModule(moduleId) {
     return async (req, res, next) => {
-        const authUser = await loadCurrentAuthUser(req, res);
-        if (!authUser) return;
-        req.user = authUser;
-        if (!allowedModules(authUser).includes(moduleId)) {
+        if (!allowedModules(req.user).includes(moduleId)) {
             return res.status(403).json({ error: "You do not have access to this module." });
         }
         next();
@@ -197,9 +185,7 @@ function requireModule(moduleId) {
 // user's saved permissions in app_metadata.permissions.
 function requireRight(moduleId, rightName) {
     return async (req, res, next) => {
-        const authUser = await loadCurrentAuthUser(req, res);
-        if (!authUser) return;
-        req.user = authUser;
+        const authUser = req.user;
         if (!allowedModules(authUser).includes(moduleId)) {
             return res.status(403).json({ error: "You do not have access to this module." });
         }
@@ -380,6 +366,59 @@ app.post("/api/logout", async (req, res) => {
 //   2. verify-password-reset  : exchange email + code for a short-lived token
 //   3. reset-password         : use that token to set the new password
 // ---------------------------------------------------------------------
+
+const PASSWORD_RESET_CODE_TTL_MS = 15 * 60 * 1000;
+
+function createPasswordResetChallenge(email) {
+    const issuedAt = Date.now();
+    const expiresAt = issuedAt + PASSWORD_RESET_CODE_TTL_MS;
+    const payload = Buffer.from(JSON.stringify({
+        email: email.toLowerCase(),
+        issuedAt,
+        expiresAt
+    })).toString("base64");
+    const signature = crypto
+        .createHmac("sha256", process.env.SUPABASE_SERVICE_ROLE_KEY)
+        .update(payload)
+        .digest("base64");
+
+    return {
+        token: `${payload}.${signature}`,
+        issuedAt,
+        expiresAt
+    };
+}
+
+function isValidPasswordResetChallenge(email, token) {
+    if (typeof token !== "string") return false;
+    const [payload, signature, extra] = token.split(".");
+    if (!payload || !signature || extra !== undefined) return false;
+
+    const expectedSignature = crypto
+        .createHmac("sha256", process.env.SUPABASE_SERVICE_ROLE_KEY)
+        .update(payload)
+        .digest();
+    const providedSignature = Buffer.from(signature, "base64");
+    if (providedSignature.length !== expectedSignature.length ||
+        !crypto.timingSafeEqual(providedSignature, expectedSignature)) {
+        return false;
+    }
+
+    let challenge;
+    try {
+        challenge = JSON.parse(Buffer.from(payload, "base64").toString("utf8"));
+    } catch (error) {
+        return false;
+    }
+
+    if (!challenge || typeof challenge !== "object" || Array.isArray(challenge)) return false;
+    return challenge.email === email.toLowerCase() &&
+        Number.isSafeInteger(challenge.issuedAt) &&
+        Number.isSafeInteger(challenge.expiresAt) &&
+        challenge.issuedAt <= Date.now() &&
+        challenge.expiresAt - challenge.issuedAt === PASSWORD_RESET_CODE_TTL_MS &&
+        challenge.expiresAt > Date.now();
+}
  
 // Step 1: send the reset code. The success message is deliberately vague
 // ("If an account exists...") so it doesn't reveal which emails are registered.
@@ -397,20 +436,30 @@ app.post("/api/request-password-reset", async (req, res) => {
                 error: "Unable to send a reset code. Please try again later."
             });
         }
-        res.json({ message: "If an account exists for this email, a verification code has been sent." });
+        const challenge = createPasswordResetChallenge(email);
+        res.json({
+            message: "If an account exists for this email, a verification code has been sent.",
+            reset_challenge: challenge.token,
+            issued_at: challenge.issuedAt,
+            expires_at: challenge.expiresAt
+        });
     } catch (err) {
         console.error("Password reset email error:", err);
         res.status(500).json({ error: "Unable to send a reset code. Please try again later." });
     }
 });
  
-// Step 2: verify the 8-digit code. A fresh client is used so the recovery
+// Step 2: verify the 6-digit code. A fresh client is used so the recovery
 // session doesn't touch any shared client. Returns a recovery access token.
 app.post("/api/verify-password-reset", async (req, res) => {
     const email = typeof req.body.email === "string" ? req.body.email.trim() : "";
     const code = typeof req.body.code === "string" ? req.body.code.trim() : "";
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\d{8}$/.test(code)) {
-        return res.status(400).json({ error: "Enter a valid email address and eight-digit code." });
+    const challenge = typeof req.body.reset_challenge === "string" ? req.body.reset_challenge : "";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\d{6}$/.test(code)) {
+        return res.status(400).json({ error: "Enter a valid email address and six-digit code." });
+    }
+    if (!isValidPasswordResetChallenge(email, challenge)) {
+        return res.status(410).json({ error: "The verification code expired. Request a new code." });
     }
  
     try {
@@ -459,8 +508,7 @@ app.post("/api/reset-password", async (req, res) => {
  
 // Returns the current user's profile, accessible modules, and assigned rights.
 app.get("/api/me", requireAuth, async (req, res) => {
-    const authUser = await loadCurrentAuthUser(req, res);
-    if (!authUser) return;
+    const authUser = req.user;
     try {
         const permissions = await allowedRights(authUser);
         res.set("Cache-Control", "no-store");
@@ -917,8 +965,8 @@ app.get("/api/customer", requireAuth, requirePasswordSet, requireModule(1), asyn
 //Implement product list API with search, status filter, and page. Only users with module 2 access can view products. 
 // Admins can see all products, while regular users only see active ones. 
 // The latest price for each product is included in the response.
+
 app.get("/api/product", requireAuth, requirePasswordSet, requireModule(2), async (req, res) => {
-    const asOfDate = new Date().toISOString().slice(0, 10);
     const search = String(req.query.search || "").replace(/["\\%*]/g, "").trim().slice(0, 100);
     const status = String(req.query.status || "active");
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
@@ -969,12 +1017,9 @@ app.get("/api/product", requireAuth, requirePasswordSet, requireModule(2), async
     };
     if (!products.length) return res.json({ rows: [], total: count, productCount: productCountResult.count, counts, page, pageSize });
 
-    const { data: prices, error: priceError } = await admin.from("pricehist_active")
-        .select("prodcode, effdate, unitprice")
-        .in("prodcode", products.map(product => product.prodcode))
-        .eq("is_deleted", false)
-        .lte("effdate", asOfDate)
-        .order("effdate", { ascending: false });
+    const { data: prices, error: priceError } = await admin.from("current_product_price")
+        .select("prodcode, unitprice")
+        .in("prodcode", products.map(product => product.prodcode));
     if (priceError) {
         console.error("Product price list error:", priceError);
         return res.status(500).json({ error: "Unable to load products." });
