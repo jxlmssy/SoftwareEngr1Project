@@ -1340,6 +1340,141 @@ app.post("/api/customer/:custno/restore", requireAuth, requirePasswordSet, requi
     res.json({ message: "Customer restored." });
 });
 
+// Department list and CRUD. Departments are soft-deleted because job history
+// rows reference department codes.
+app.get("/api/department", requireAuth, requirePasswordSet, requireModule(3), async (req, res) => {
+    const search = String(req.query.search || "").replace(/["\\%*]/g, "").trim().slice(0, 100);
+    const status = String(req.query.status || "active");
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const pageSize = 20;
+    const isAdmin = ["admin", "superadmin"].includes(req.profile.role);
+    if (!["active", "inactive", "all"].includes(status)) {
+        return res.status(400).json({ error: "Status must be active, inactive, or all." });
+    }
+
+    const applySearch = query => search
+        ? query.or(["deptcode", "deptname"].map(column => `${column}.ilike."%${search}%"`).join(","))
+        : query;
+    const countQuery = isDeleted => {
+        let query = admin.from("department").select("deptcode", { count: "exact", head: true });
+        if (!isAdmin || isDeleted === false) query = query.eq("is_deleted", false);
+        else if (isDeleted === true) query = query.eq("is_deleted", true);
+        return applySearch(query);
+    };
+
+    let rowsQuery = admin.from("department")
+        .select("deptcode, deptname, is_deleted, stamp", { count: "exact" });
+    if (!isAdmin || status === "active") rowsQuery = rowsQuery.eq("is_deleted", false);
+    else if (status === "inactive") rowsQuery = rowsQuery.eq("is_deleted", true);
+    rowsQuery = applySearch(rowsQuery);
+
+    const from = (page - 1) * pageSize;
+    const [rowsResult, activeCount, inactiveCount, allCount] = await Promise.all([
+        rowsQuery.order("deptcode").range(from, from + pageSize - 1),
+        countQuery(false),
+        isAdmin ? countQuery(true) : Promise.resolve({ count: 0, error: null }),
+        countQuery(null)
+    ]);
+    const queryError = rowsResult.error || activeCount.error || inactiveCount.error || allCount.error;
+    if (queryError) {
+        console.error("Department list error:", queryError);
+        return res.status(500).json({ error: "Unable to load departments." });
+    }
+    res.json({
+        rows: rowsResult.data || [],
+        total: rowsResult.count || 0,
+        counts: {
+            active: activeCount.count || 0,
+            inactive: inactiveCount.count || 0,
+            all: allCount.count || 0
+        },
+        page,
+        pageSize
+    });
+});
+
+app.post("/api/department", requireAuth, requirePasswordSet, requireRight(3, "hr_department_add"), async (req, res) => {
+    const deptcode = text(req.body.deptcode).toUpperCase();
+    const deptname = text(req.body.deptname);
+    if (!deptcode || !deptname) {
+        return res.status(400).json({ error: "Department code and description are required." });
+    }
+    if (!/^[A-Z0-9]{1,3}$/.test(deptcode)) {
+        return res.status(400).json({ error: "Department code must be 1-3 letters or numbers." });
+    }
+    if (deptname.length > 20) {
+        return res.status(400).json({ error: "Department description must be 20 characters or fewer." });
+    }
+
+    const { error } = await admin.from("department").insert({ deptcode, deptname, is_deleted: false });
+    if (error) {
+        console.error("Department add error:", error);
+        return res.status(error.code === "23505" ? 409 : 400).json({
+            error: error.code === "23505" ? "That department code already exists." : "Unable to add department."
+        });
+    }
+    res.status(201).json({ message: "Department added." });
+});
+
+app.put("/api/department/:deptcode", requireAuth, requirePasswordSet, requireRight(3, "hr_department_edit"), async (req, res) => {
+    const deptname = text(req.body.deptname);
+    if (!deptname) {
+        return res.status(400).json({ error: "Department description is required." });
+    }
+    if (deptname.length > 20) {
+        return res.status(400).json({ error: "Department description must be 20 characters or fewer." });
+    }
+
+    const { data, error } = await admin.from("department")
+        .update({ deptname })
+        .eq("deptcode", req.params.deptcode)
+        .eq("is_deleted", false)
+        .select("deptcode")
+        .maybeSingle();
+    if (error) {
+        console.error("Department update error:", error);
+        return res.status(500).json({ error: "Unable to update department." });
+    }
+    if (!data) return res.status(404).json({ error: "Active department not found." });
+    res.json({ message: "Department updated." });
+});
+
+app.delete("/api/department/:deptcode", requireAuth, requirePasswordSet, requireRight(3, "hr_department_delete"), async (req, res) => {
+    const { data, error } = await admin.from("department")
+        .update({ is_deleted: true })
+        .eq("deptcode", req.params.deptcode)
+        .eq("is_deleted", false)
+        .select("deptcode")
+        .maybeSingle();
+    if (error) {
+        console.error("Department delete error:", error);
+        const relatedCount = String(error.message || "").match(/(\d+) active related record\(s\) still exist/);
+        if (relatedCount) {
+            return res.status(409).json({
+                error: `Cannot deactivate department. ${relatedCount[1]} active job history record(s) still exist.`
+            });
+        }
+        return res.status(500).json({ error: "Unable to deactivate department." });
+    }
+    if (!data) return res.status(404).json({ error: "Active department not found." });
+    res.json({ message: "Department marked inactive." });
+});
+
+app.post("/api/department/:deptcode/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+    const { data, error } = await admin.from("department")
+        .update({ is_deleted: false })
+        .eq("deptcode", req.params.deptcode)
+        .eq("is_deleted", true)
+        .select("deptcode")
+        .maybeSingle();
+    if (error) {
+        console.error("Department restore error:", error);
+        return res.status(500).json({ error: "Unable to restore department." });
+    }
+    if (!data) return res.status(404).json({ error: "Inactive department not found." });
+    res.json({ message: "Department restored." });
+});
+
 // Export the app so other code (e.g. a serverless host or tests) can use it
 module.exports = app;
 
