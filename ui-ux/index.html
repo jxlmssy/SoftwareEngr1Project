@@ -5,7 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Hope, Inc. ERP</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5.3.0/index.min.css">
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -169,7 +168,7 @@
                     <span>Dashboard</span>
                     <svg class="arrow-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
                 </button>
-                <button type="button" class="sidebar-item hidden" data-module-access="1"data-dashboard-page="customers">
+                <button type="button" class="sidebar-item hidden" data-module-access="1" data-dashboard-page="customers">
                     <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
                     <span>Customers</span>
                     <svg class="arrow-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
@@ -179,7 +178,7 @@
                     <span>Products</span>
                     <svg class="arrow-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
                 </button>
-                <button type="button" class="sidebar-item hidden" data-module-access="3"data-dashboard-page="hr">
+                <button type="button" class="sidebar-item hidden" data-module-access="3" data-dashboard-page="hr">
                     <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M3 21v-2a6 6 0 0 1 6-6h6a6 6 0 0 1 6 6v2Z"/></svg>
                     <span>Human Resources</span>
                     <svg class="arrow-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
@@ -360,14 +359,40 @@
 </section>
 
 <section id="hrView" class="hidden" data-page-view="hr">
-    <div class="management-heading">
+    <div class="hr-tabs" id="hrTabs" role="tablist" aria-label="Human Resources sections">
+        <button type="button" class="hr-tab active" data-hr-tab="employee" role="tab">Employees</button>
+        <button type="button" class="hr-tab" data-hr-tab="job" role="tab">Jobs</button>
+        <button type="button" class="hr-tab" data-hr-tab="department" role="tab">Departments</button>
+    </div>
+    <div class="management-heading hr-heading">
         <div>
             <h1>Human Resources</h1>
             <p>Team operations, talent management, and payroll.</p>
         </div>
     </div>
+    <div class="hr-toolbar-row">
+        <h2 id="hrSectionTitle">Employees</h2>
+        <div class="customer-controls">
+            <div class="status-filter" id="hrStatusFilter" role="group" aria-label="Filter by status">
+                <button type="button" class="status-filter-button active" data-status="active" aria-pressed="true">Active (<span data-count="active">0</span>)</button>
+                <button type="button" class="status-filter-button" data-status="inactive" aria-pressed="false">Inactive (<span data-count="inactive">0</span>)</button>
+                <button type="button" class="status-filter-button" data-status="all" aria-pressed="false">All (<span data-count="all">0</span>)</button>
+            </div>
+            <input type="hidden" id="hrStatus" value="active">
+            <input type="search" id="hrSearch" placeholder="Search employee...">
+            <button type="button" class="customer-add-btn hidden" id="hrAddBtn">+ Add Employee</button>
+        </div>
+    </div>
     <div class="users-table-wrap">
-        <p class="users-table-state">Coming soon.</p>
+        <table class="users-table hr-table">
+            <thead id="hrTableHead"></thead>
+            <tbody id="hrTableBody"></tbody>
+        </table>
+    </div>
+    <div class="list-toolbar hidden" id="hrListToolbar">
+        <button type="button" class="user-action-btn" id="hrPrev">Previous</button>
+        <span id="hrPageInfo"></span>
+        <button type="button" class="user-action-btn" id="hrNext">Next</button>
     </div>
 </section>
 
@@ -499,10 +524,12 @@
             </div>
         </div>
         <p class="form-message error" id="priceHistoryMessage" role="alert"></p>
-        <div class="price-history-tabs" role="group" aria-label="Filter price history">
-            <button type="button" data-price-status="active">Active (0)</button>
-            <button type="button" data-price-status="inactive">Inactive (0)</button>
-            <button type="button" data-price-status="all">All (0)</button>
+        <div class="price-history-tabs">
+            <div class="price-status-filter" role="group" aria-label="Filter price history">
+                <button type="button" class="active" data-price-status="active" aria-pressed="true">Active (0)</button>
+                <button type="button" data-price-status="inactive" aria-pressed="false">Inactive (0)</button>
+                <button type="button" data-price-status="all" aria-pressed="false">All (0)</button>
+            </div>
             <button type="button" class="price-add-btn hidden" id="addPriceBtn">+ Add Price</button>
         </div>
         <div class="price-history-table-wrap">
@@ -546,6 +573,68 @@
             <p class="form-message error" id="priceEditorMessage" role="alert"></p>
             <button type="submit" class="primary-modal-btn" id="savePriceBtn">Save Price</button>
         </form>
+    </section>
+</div>
+
+<!-- ===== Human Resources dialogs (one generic add/edit form, one confirm dialog, one job history dialog) ===== -->
+<div class="modal-overlay hidden price-editor-overlay" id="hrFormModal">
+    <section class="modal-card hr-form-card" role="dialog" aria-modal="true" aria-labelledby="hrFormTitle">
+        <button type="button" class="modal-close-btn" id="closeHrFormBtn" aria-label="Close">&times;</button>
+        <h2 class="modal-title-main" id="hrFormTitle"></h2>
+        <p class="modal-subtitle" id="hrFormSubtitle"></p>
+        <form id="hrForm">
+            <div class="hr-form-grid" id="hrFormFields"></div>
+            <p class="form-message error" id="hrFormMessage" role="alert"></p>
+            <button type="submit" class="primary-modal-btn" id="hrFormSubmitBtn"></button>
+        </form>
+    </section>
+</div>
+
+<div class="modal-overlay hidden price-action-overlay" id="hrActionModal">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="hrActionTitle">
+        <button type="button" class="modal-close-btn" id="closeHrActionBtn" aria-label="Close">&times;</button>
+        <h2 class="modal-title-main" id="hrActionTitle"></h2>
+        <p class="modal-subtitle" id="hrActionDescription"></p>
+        <p class="form-message error" id="hrActionMessage" role="alert"></p>
+        <div class="customer-confirm-actions">
+            <button type="button" id="cancelHrActionBtn">Cancel</button>
+            <button type="button" class="customer-confirm-submit" id="confirmHrActionBtn"></button>
+        </div>
+    </div>
+</div>
+
+<div class="modal-overlay hidden price-history-overlay" id="hrHistoryModal">
+    <section class="price-history-card" role="dialog" aria-modal="true" aria-labelledby="hrHistoryTitle">
+        <button type="button" class="modal-close-btn" id="closeHrHistoryBtn" aria-label="Close">&times;</button>
+        <div class="price-history-heading">
+            <div>
+                <h2 id="hrHistoryTitle">Job History</h2>
+                <p id="hrHistorySubtitle"></p>
+            </div>
+        </div>
+        <p class="form-message error" id="hrHistoryMessage" role="alert"></p>
+        <div class="price-history-tabs" role="group" aria-label="Filter job history">
+            <button type="button" data-hist-status="active">Active (0)</button>
+            <button type="button" data-hist-status="inactive">Inactive (0)</button>
+            <button type="button" data-hist-status="all">All (0)</button>
+            <button type="button" class="price-add-btn hidden" id="hrHistoryAddBtn">+ Add History</button>
+        </div>
+        <div class="price-history-table-wrap">
+            <table class="price-history-table hr-history-table">
+                <thead>
+                    <tr>
+                        <th>Effective Date</th>
+                        <th>Job</th>
+                        <th>Department</th>
+                        <th>Salary</th>
+                        <th>Status</th>
+                        <th>Stamp</th>
+                        <th id="hrHistoryActionHeader" class="hidden">Action</th>
+                    </tr>
+                </thead>
+                <tbody id="hrHistoryBody"></tbody>
+            </table>
+        </div>
     </section>
 </div>
 
@@ -642,7 +731,7 @@
             <h2 class="modal-title-main">Rights</h2>
             <p class="modal-subtitle">To edit rights of a user's account, fill out the following.</p>
     
-            <!-- Sections are generated by rights-modal.js -->
+            <!-- Sections are generated by script.js -->
             <div class="rights-grid" id="rightsGrid"></div>
     
             <button type="button" class="primary-modal-btn" id="saveRightsBtn">Save rights</button>
@@ -664,7 +753,7 @@
                         <input type="text" id="signInEmail" placeholder="Enter email" autocomplete="username">
                         <small class="field-error" id="signInEmailError"></small>
                     </div>
-s
+
                     <div class="form-group">
                         <label for="signInPassword">Password</label>
                         <div class="password-wrapper">
@@ -757,9 +846,10 @@ s
                         <small class="field-error" id="resetEmailError"></small>
                     </div>
                     <div class="form-group hidden" id="resetCodeGroup">
-                        <label for="resetCode">Verification Code</label>
-                        <input type="text" id="resetCode" placeholder="8-digit code" maxlength="8" inputmode="numeric" autocomplete="one-time-code">
+                        <label for="resetCode">6-Digit Verification Code</label>
+                        <input type="text" id="resetCode" placeholder="Enter 6-digit code" minlength="6" maxlength="6" pattern="[0-9]{6}" inputmode="numeric" autocomplete="one-time-code">
                         <small class="field-error" id="resetCodeError"></small>
+                        <p class="reset-code-countdown" id="resetCodeCountdown"></p>
                         <div class="resend-code"><span>Didn't get code?</span> <a href="#" id="resendCodeLink">Resend</a></div>
                         <p class="resend-message" id="resendMessage"></p>
                     </div>
@@ -791,7 +881,6 @@ s
     </div>
 
     <script src="script.js"></script>
-    <script src="rights-modal.js"></script>
 
 </body>
 </html>
