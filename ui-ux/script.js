@@ -631,8 +631,8 @@ async function loadCustomers(page) {
                 createUserCell(c.custno), createUserCell(c.custname),
                 createUserCell(c.address), createUserCell(c.payterm),
                 statusCell(c.is_deleted ? "inactive" : "active"),
-                createUserCell(c.is_deleted ? formatInactiveStamp(c.stamp) : fmtStamp(c.stamp),
-                    c.is_deleted ? "inactive-stamp-cell" : ""), action
+                createUserCell(fmtStamp(c.stamp),
+                    `stamp-cell${c.is_deleted ? " inactive-stamp-cell" : ""}`), action
             );
             return tr;
         }));
@@ -858,8 +858,8 @@ async function loadProducts(page) {
                 createUserCell(product.unit),
                 createUserCell(product.price == null ? "" : doll(product.price)),
                 statusCell(product.is_deleted ? "inactive" : "active"),
-                createUserCell(product.is_deleted ? formatInactiveStamp(product.stamp) : fmtStamp(product.stamp),
-                    product.is_deleted ? "inactive-stamp-cell" : ""),
+                createUserCell(fmtStamp(product.stamp),
+                    `stamp-cell${product.is_deleted ? " inactive-stamp-cell" : ""}`),
                 action
             );
             return row;
@@ -1039,7 +1039,7 @@ async function loadPriceHistory() {
         } else {
             body.replaceChildren(...data.rows.map(price => {
                 const row = document.createElement("tr");
-                const stamp = String(price.stamp || "").replace(/^ADD /, "CREATED ").replace(/ (\d{4}-\d{2}-\d{2}) /, "\n$1 ");
+                const stamp = fmtStamp(price.stamp);
                 const actions = document.createElement("td");
                 actions.className = "price-history-actions";
                 if (price.is_deleted) {
@@ -1383,29 +1383,19 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         department: {
             title: "Departments", name: "Department", noun: "department", endpoint: "/department", key: "deptcode",
             rights: { add: "hr_department_add", edit: "hr_department_edit", del: "hr_department_delete" },
-            addLabel: "+ Add Departments", placeholder: "Search departments...",
+            addLabel: "+ Add Department", placeholder: "Search departments...",
             addSub: "To add department details, fill out the following.", editSub: "To edit department details, fill out the following.",
             saveLabel: "Save", updateLabel: "Update Department",
             cols: [["Dept No", "deptcode"], ["Description", "deptname"]],
             label: r => `${r.deptcode} · ${r.deptname || ""}`,
             fields: [
-                { name: "deptcode", label: "Department Code", placeholder: "e.g. D0001", maxlength: 5, lock: true, full: true },
-                { name: "deptname", label: "Department Description", placeholder: "Enter department description", full: true }
+                { name: "deptcode", label: "Department Code", placeholder: "e.g. ACT", maxlength: 3, lock: true, full: true },
+                { name: "deptname", label: "Department Description", placeholder: "Enter department description", maxlength: 20, full: true }
             ]
         }
     };
 
     let hrTab = "employee", hrPage = 1, hrTimer, hrRequest = 0;
-
-    // Stamp text: "CREATED system\n10/25/2026, 2:06:00 AM" (works for dates or "ADD/EDIT/DELETE ..." strings)
-    function hrStamp(stamp, deleted) {
-        if (deleted) return formatInactiveStamp(stamp);
-        const t = String(stamp || "");
-        if (!t) return "";
-        if (!isNaN(new Date(t))) return fmtStamp(t);
-        return t.replace(/^ADD /, "CREATED ").replace(/^EDIT /, "EDITED ")
-            .replace(/ (\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4}) /, "\n$1 ");
-    }
 
     function hrButton(label, action, onClick) {
         const b = document.createElement("button");
@@ -1485,7 +1475,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
                 tr.classList.toggle("inactive-row", Boolean(r.is_deleted));
                 cfg.cols.forEach(c => tr.append(hrCell(c, r)));
                 tr.append(statusCell(r.is_deleted ? "inactive" : "active"));
-                const stamp = createUserCell(hrStamp(r.stamp, r.is_deleted), "hr-stamp");
+                const stamp = createUserCell(fmtStamp(r.stamp), "hr-stamp");
                 tr.append(stamp);
                 const td = document.createElement("td");
                 td.className = "hr-action-cell";
@@ -1784,7 +1774,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
                     createPriceCell(dept),
                     createPriceCell(h.salary == null ? "" : hrMoney.format(Number(h.salary)), "hr-salary"),
                     createPriceStatusCell(h.is_deleted),
-                    createPriceCell(hrStamp(h.stamp, false).replace(/^DELETED/, "DELETED"), "price-history-stamp"),
+                    createPriceCell(fmtStamp(h.stamp), "price-history-stamp"),
                     actions
                 );
                 return row;
@@ -1909,14 +1899,31 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
 
       // Format a number as dollars, e.g. 1234 -> "$1,234"
       const doll = v => "$" + Number(v || 0).toLocaleString();
-    // Format a timestamp as a local date/time string (blank if missing)
-    const fmtStamp = v => v ? new Date(v).toLocaleString() : "";
-    function formatInactiveStamp(stamp) {
-        const match = String(stamp || "").match(/^DELETE .+? (\d{4})-(\d{2})-(\d{2}) (\d{1,2}):(\d{2}) (AM|PM)$/);
-        if (!match) return String(stamp || "").replace(/^DELETE /, "DELETED ");
-        const hours = Number(match[4]) % 12 + (match[6] === "PM" ? 12 : 0);
-        const deletedAt = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), hours, Number(match[5]));
-        return `DELETED ${deletedAt.toLocaleString()}`;
+    function fmtStamp(value) {
+        const stamp = String(value || "").trim();
+        if (!stamp) return "";
+        const match = stamp.match(/^(ADD|EDIT|DELETE|RESTORE)\s+(.+?)\s+(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})\s+(AM|PM)$/i);
+        if (match) {
+            const [, action, actor, year, month, day, hour, minute, meridiem] = match;
+            const hour24 = Number(hour) % 12 + (meridiem.toUpperCase() === "PM" ? 12 : 0);
+            const date = new Date(`${year}-${month}-${day}T${String(hour24).padStart(2, "0")}:${minute}:00+08:00`);
+            if (!Number.isNaN(date.getTime())) {
+                const labels = { ADD: "CREATED", EDIT: "EDITED", DELETE: "DELETED", RESTORE: "RESTORED" };
+                const displayActor = ["authenticator", "service_role", "postgres"].includes(actor.toLowerCase())
+                    ? "system"
+                    : actor;
+                return `${labels[action.toUpperCase()]} ${displayActor}\n${date.toLocaleString()}`;
+            }
+        }
+
+        const labels = { ADD: "CREATED", EDIT: "EDITED", DELETE: "DELETED", RESTORE: "RESTORED" };
+        const action = stamp.match(/^(ADD|EDIT|DELETE|RESTORE)\s+/i);
+        if (action) {
+            const verb = labels[action[1].toUpperCase()];
+            return stamp.replace(/^(ADD|EDIT|DELETE|RESTORE)\s+/i, `${verb} `);
+        }
+        const date = new Date(stamp);
+        return Number.isNaN(date.getTime()) ? stamp : date.toLocaleString();
     }
 
     // Build a <td> containing a colored status badge (active / inactive / blocked / pending)
@@ -2001,7 +2008,9 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
                 cfg.cols.forEach(col => {
                     if (typeof col === "function") { tr.append(col(item, index)); return; }
                     const [key, fmt] = Array.isArray(col) ? col : [col, null];
-                    tr.append(createUserCell(fmt ? fmt(item[key]) : item[key]));
+                    const value = item[key];
+                    const displayValue = fmt ? fmt(value) : key === "stamp" ? fmtStamp(value) : value;
+                    tr.append(createUserCell(displayValue, key === "stamp" ? "stamp-cell" : ""));
                 });
                 return tr;
             }));
