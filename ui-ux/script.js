@@ -1376,7 +1376,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             cols: [["Job No", "jobcode"], ["Description", "jobdesc"]],
             label: r => `${r.jobcode} · ${r.jobdesc || ""}`,
             fields: [
-                { name: "jobcode", label: "Job Code", placeholder: "e.g. J0001", maxlength: 5, lock: true, full: true },
+                { name: "jobcode", label: "Job Code", placeholder: "e.g. PRES", maxlength: 4, lock: true, full: true },
                 { name: "jobdesc", label: "Job Description", placeholder: "Enter job description", full: true }
             ]
         },
