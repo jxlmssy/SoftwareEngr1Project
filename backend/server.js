@@ -1340,6 +1340,140 @@ app.post("/api/customer/:custno/restore", requireAuth, requirePasswordSet, requi
     res.json({ message: "Customer restored." });
 });
 
+// Job list and CRUD. Jobs are soft-deleted because job history rows reference job codes.
+app.get("/api/job", requireAuth, requirePasswordSet, requireModule(3), async (req, res) => {
+    const search = String(req.query.search || "").replace(/["\\%*]/g, "").trim().slice(0, 100);
+    const status = String(req.query.status || "active");
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const pageSize = 20;
+    const isAdmin = ["admin", "superadmin"].includes(req.profile.role);
+    if (!["active", "inactive", "all"].includes(status)) {
+        return res.status(400).json({ error: "Status must be active, inactive, or all." });
+    }
+
+    const applySearch = query => search
+        ? query.or(["jobcode", "jobdesc"].map(column => `${column}.ilike."%${search}%"`).join(","))
+        : query;
+    const countQuery = isDeleted => {
+        let query = admin.from("job").select("jobcode", { count: "exact", head: true });
+        if (!isAdmin || isDeleted === false) query = query.eq("is_deleted", false);
+        else if (isDeleted === true) query = query.eq("is_deleted", true);
+        return applySearch(query);
+    };
+
+    let rowsQuery = admin.from("job")
+        .select("jobcode, jobdesc, is_deleted, stamp", { count: "exact" });
+    if (!isAdmin || status === "active") rowsQuery = rowsQuery.eq("is_deleted", false);
+    else if (status === "inactive") rowsQuery = rowsQuery.eq("is_deleted", true);
+    rowsQuery = applySearch(rowsQuery);
+
+    const from = (page - 1) * pageSize;
+    const [rowsResult, activeCount, inactiveCount, allCount] = await Promise.all([
+        rowsQuery.order("jobcode").range(from, from + pageSize - 1),
+        countQuery(false),
+        isAdmin ? countQuery(true) : Promise.resolve({ count: 0, error: null }),
+        countQuery(null)
+    ]);
+    const queryError = rowsResult.error || activeCount.error || inactiveCount.error || allCount.error;
+    if (queryError) {
+        console.error("Job list error:", queryError);
+        return res.status(500).json({ error: "Unable to load jobs." });
+    }
+    res.json({
+        rows: rowsResult.data || [],
+        total: rowsResult.count || 0,
+        counts: {
+            active: activeCount.count || 0,
+            inactive: inactiveCount.count || 0,
+            all: allCount.count || 0
+        },
+        page,
+        pageSize
+    });
+});
+
+app.post("/api/job", requireAuth, requirePasswordSet, requireRight(3, "hr_job_add"), async (req, res) => {
+    const jobcode = text(req.body.jobcode).toUpperCase();
+    const jobdesc = text(req.body.jobdesc);
+    if (!jobcode || !jobdesc) {
+        return res.status(400).json({ error: "Job code and description are required." });
+    }
+    if (!/^[A-Z0-9]{1,4}$/.test(jobcode)) {
+        return res.status(400).json({ error: "Job code must be 1-4 letters or numbers." });
+    }
+    if (jobdesc.length > 20) {
+        return res.status(400).json({ error: "Job description must be 20 characters or fewer." });
+    }
+
+    const { error } = await admin.from("job").insert({ jobcode, jobdesc, is_deleted: false });
+    if (error) {
+        console.error("Job add error:", error);
+        return res.status(error.code === "23505" ? 409 : 400).json({
+            error: error.code === "23505" ? "That job code already exists." : "Unable to add job."
+        });
+    }
+    res.status(201).json({ message: "Job added." });
+});
+
+app.put("/api/job/:jobcode", requireAuth, requirePasswordSet, requireRight(3, "hr_job_edit"), async (req, res) => {
+    const jobdesc = text(req.body.jobdesc);
+    if (!jobdesc) {
+        return res.status(400).json({ error: "Job description is required." });
+    }
+    if (jobdesc.length > 20) {
+        return res.status(400).json({ error: "Job description must be 20 characters or fewer." });
+    }
+
+    const { data, error } = await admin.from("job")
+        .update({ jobdesc })
+        .eq("jobcode", req.params.jobcode)
+        .eq("is_deleted", false)
+        .select("jobcode")
+        .maybeSingle();
+    if (error) {
+        console.error("Job update error:", error);
+        return res.status(500).json({ error: "Unable to update job." });
+    }
+    if (!data) return res.status(404).json({ error: "Active job not found." });
+    res.json({ message: "Job updated." });
+});
+
+app.delete("/api/job/:jobcode", requireAuth, requirePasswordSet, requireRight(3, "hr_job_delete"), async (req, res) => {
+    const { data, error } = await admin.from("job")
+        .update({ is_deleted: true })
+        .eq("jobcode", req.params.jobcode)
+        .eq("is_deleted", false)
+        .select("jobcode")
+        .maybeSingle();
+    if (error) {
+        console.error("Job delete error:", error);
+        const relatedCount = String(error.message || "").match(/(\d+) active related record\(s\) still exist/);
+        if (relatedCount) {
+            return res.status(409).json({
+                error: `Cannot deactivate job. ${relatedCount[1]} active job history record(s) still exist.`
+            });
+        }
+        return res.status(500).json({ error: "Unable to deactivate job." });
+    }
+    if (!data) return res.status(404).json({ error: "Active job not found." });
+    res.json({ message: "Job marked inactive." });
+});
+
+app.post("/api/job/:jobcode/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+    const { data, error } = await admin.from("job")
+        .update({ is_deleted: false })
+        .eq("jobcode", req.params.jobcode)
+        .eq("is_deleted", true)
+        .select("jobcode")
+        .maybeSingle();
+    if (error) {
+        console.error("Job restore error:", error);
+        return res.status(500).json({ error: "Unable to restore job." });
+    }
+    if (!data) return res.status(404).json({ error: "Inactive job not found." });
+    res.json({ message: "Job restored." });
+});
+
 // Department list and CRUD. Departments are soft-deleted because job history
 // rows reference department codes.
 app.get("/api/department", requireAuth, requirePasswordSet, requireModule(3), async (req, res) => {
