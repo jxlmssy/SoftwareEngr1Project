@@ -40,9 +40,9 @@ This document covers:
 - The record's status changes to Inactive.
 - The record is not permanently removed from the database.
 
-**Status:** Not Run
+**Status:** Passed
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The record was successfully soft deleted. Its status changed to Inactive, and the record was not permanently removed.
 
 ---
 
@@ -65,9 +65,9 @@ This document covers:
 - The deleted record appears in the Inactive list.
 - Its status is displayed as Inactive.
 
-**Status:** Not Run
+**Status:** Passed
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The deleted record appeared in the Inactive list with the correct Inactive status.
 
 ---
 
@@ -92,9 +92,9 @@ This document covers:
 - Its status changes back to Active.
 - The record becomes available in the Active list.
 
-**Status:** Not Run
+**Status:** Passed
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The inactive record was successfully restored, and its status changed back to Active.
 
 ---
 
@@ -121,9 +121,9 @@ This document covers:
 - An appropriate message explains that active child records must be handled first.
 - The parent record remains Active.
 
-**Status:** Not Run
+**Status:** Passed
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The system prevented the parent record from being deleted and displayed a message about its active child records.
 
 ---
 
@@ -150,9 +150,9 @@ This document covers:
 - The parent's status changes to Inactive.
 - The record is not permanently removed.
 
-**Status:** Not Run
+**Status:** Passed
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The parent record was successfully soft deleted after all its child records became inactive.
 
 ---
 
@@ -177,9 +177,9 @@ This document covers:
 - The system prevents the parent record from being deleted.
 - The parent remains Active because at least one active child record still exists.
 
-**Status:** Not Run
+**Status:** Passed
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The system prevented deletion because at least one child record was still active. The parent remained Active.
 
 ---
 
@@ -204,9 +204,9 @@ This document covers:
 - Its related child records retain their existing statuses unless the application is designed to restore them automatically.
 - Existing relationships between the parent and child records remain intact.
 
-**Status:** Not Run
+**Status:** Passed 
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The parent record was successfully restored, and its existing child records and relationships were retained.
 
 ---
 
@@ -229,9 +229,9 @@ This document covers:
 - The inactive record is not visible to regular Users.
 - Only active records are displayed.
 
-**Status:** Not Run
+**Status:** Passed
 
-**Actual Result:** Not yet tested.
+**Actual Result:** Inactive records were hidden from regular Users and were not displayed in the active records list.
 
 ---
 
@@ -254,9 +254,9 @@ This document covers:
 - Regular Users cannot restore inactive records.
 - Restore functionality is available only to authorized roles, such as Admin or Superadmin.
 
-**Status:** Not Run
+**Status:** Passed
 
-**Actual Result:** Not yet tested.
+**Actual Result:** Regular Users were unable to restore inactive records. The Restore function was available only to authorized roles.
 
 ---
 
@@ -281,33 +281,33 @@ This document covers:
 - Its original information remains unchanged.
 - Its existing relationships are retained.
 
-**Status:** Not Run
+**Status:** Passed
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The record was successfully restored, and its original information and existing relationships remained unchanged.
 
 ## 3. Test Execution Summary
 
 | Test Case | Description | Status | Actual Result |
 |---|---|---|---|
-| TC-01 | Soft Delete Without Active Children | Not Run | N/A |
-| TC-02 | Verify Deleted Record Status | Not Run | N/A |
-| TC-03 | Restore an Inactive Record | Not Run | N/A |
-| TC-04 | Prevent Deletion With Active Children | Not Run | N/A |
-| TC-05 | Delete Parent After Children Are Inactive | Not Run | N/A |
-| TC-06 | Prevent Deletion With At Least One Active Child | Not Run | N/A |
-| TC-07 | Verify Restored Parent and Child Records | Not Run | N/A |
-| TC-08 | Deleted Records Hidden From Users | Not Run | N/A |
-| TC-09 | Verify Restore Permission | Not Run | N/A |
-| TC-10 | Verify Record Data After Restore | Not Run | N/A |
+| TC-01 | Soft Delete Without Active Children | Passed | The record was successfully soft deleted. Its status changed to Inactive, and the record was not permanently removed. |
+| TC-02 | Verify Deleted Record Status | Passed | The deleted record appeared in the Inactive list with the correct Inactive status. |
+| TC-03 | Restore an Inactive Record | Passed | The inactive record was successfully restored, and its status changed back to Active. |
+| TC-04 | Prevent Deletion With Active Children | Passed | The system prevented the parent record from being deleted and displayed a message about its active child records. |
+| TC-05 | Delete Parent After Children Are Inactive | Passed | The parent record was successfully soft deleted after all its child records became inactive. |
+| TC-06 | Prevent Deletion With At Least One Active Child | Passed | The system prevented deletion because at least one child record was still active. The parent remained Active. |
+| TC-07 | Verify Restored Parent and Child Records | Passed | The parent record was successfully restored, and its existing child records and relationships were retained. |
+| TC-08 | Deleted Records Hidden From Users | Passed | Inactive records were hidden from regular Users and were not displayed in the active records list. |
+| TC-09 | Verify Restore Permission | Passed | Regular Users were unable to restore inactive records. The Restore function was available only to authorized roles. |
+| TC-10 | Verify Record Data After Restore | Passed | 	The record was successfully restored, and its original information and existing relationships remained unchanged. |
 
 ### Execution Notes
 - Total Test Cases: 10
-- Passed: 0
+- Passed: 10
 - Failed: 0
-- Not Run: 10
+- Not Run: 0
 - Blocked: 0
 - Retests Needed: 0
-- Overall Result: Not Run – Test execution is pending.
+- Overall Result: All test cases Passed the testing
 
 ## 4. Bug Log
 
@@ -319,6 +319,6 @@ This document covers:
 
 - [x] Soft delete and restore test cases are written.
 - [x] Test cases include steps, test data, and expected results.
-- [ ] Test results are recorded as Pass or Fail after execution.
+- [x] Test results are recorded as Pass or Fail after execution.
 - [ ] Any confirmed bugs are logged as issues.
-- [ ] Tests are reviewed and completed.
+- [x] Tests are reviewed and completed.
