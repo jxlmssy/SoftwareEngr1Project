@@ -1,5 +1,6 @@
 const express = require("express");
 const cors = require("cors");
+const crypto = require("crypto");
 // Loads SUPABASE_* keys from backend/.env, no matter which folder the server is
 // started from. If the file is missing (e.g. on a host), real env vars are used.
 require("dotenv").config({ path: require("path").join(__dirname, ".env") });
@@ -83,16 +84,6 @@ async function requireAuth(req, res, next) {
     next();
 }
 
-async function loadCurrentAuthUser(req, res) {
-    const { data, error } = await admin.auth.admin.getUserById(req.user.id);
-    if (error || !data.user) {
-        console.error("Current user permissions error:", error);
-        res.status(500).json({ error: "Unable to verify user permissions." });
-        return null;
-    }
-    return data.user;
-}
- 
 // Blocks access until the user has replaced their temporary password
 function requirePasswordSet(req, res, next) {
     if (req.profile.must_change_password) {
@@ -181,10 +172,7 @@ async function allowedRights(authUser) {
 // Blocks the route unless the given module is enabled for this user
 function requireModule(moduleId) {
     return async (req, res, next) => {
-        const authUser = await loadCurrentAuthUser(req, res);
-        if (!authUser) return;
-        req.user = authUser;
-        if (!allowedModules(authUser).includes(moduleId)) {
+        if (!allowedModules(req.user).includes(moduleId)) {
             return res.status(403).json({ error: "You do not have access to this module." });
         }
         next();
@@ -197,9 +185,7 @@ function requireModule(moduleId) {
 // user's saved permissions in app_metadata.permissions.
 function requireRight(moduleId, rightName) {
     return async (req, res, next) => {
-        const authUser = await loadCurrentAuthUser(req, res);
-        if (!authUser) return;
-        req.user = authUser;
+        const authUser = req.user;
         if (!allowedModules(authUser).includes(moduleId)) {
             return res.status(403).json({ error: "You do not have access to this module." });
         }
@@ -380,6 +366,59 @@ app.post("/api/logout", async (req, res) => {
 //   2. verify-password-reset  : exchange email + code for a short-lived token
 //   3. reset-password         : use that token to set the new password
 // ---------------------------------------------------------------------
+
+const PASSWORD_RESET_CODE_TTL_MS = 15 * 60 * 1000;
+
+function createPasswordResetChallenge(email) {
+    const issuedAt = Date.now();
+    const expiresAt = issuedAt + PASSWORD_RESET_CODE_TTL_MS;
+    const payload = Buffer.from(JSON.stringify({
+        email: email.toLowerCase(),
+        issuedAt,
+        expiresAt
+    })).toString("base64");
+    const signature = crypto
+        .createHmac("sha256", process.env.SUPABASE_SERVICE_ROLE_KEY)
+        .update(payload)
+        .digest("base64");
+
+    return {
+        token: `${payload}.${signature}`,
+        issuedAt,
+        expiresAt
+    };
+}
+
+function isValidPasswordResetChallenge(email, token) {
+    if (typeof token !== "string") return false;
+    const [payload, signature, extra] = token.split(".");
+    if (!payload || !signature || extra !== undefined) return false;
+
+    const expectedSignature = crypto
+        .createHmac("sha256", process.env.SUPABASE_SERVICE_ROLE_KEY)
+        .update(payload)
+        .digest();
+    const providedSignature = Buffer.from(signature, "base64");
+    if (providedSignature.length !== expectedSignature.length ||
+        !crypto.timingSafeEqual(providedSignature, expectedSignature)) {
+        return false;
+    }
+
+    let challenge;
+    try {
+        challenge = JSON.parse(Buffer.from(payload, "base64").toString("utf8"));
+    } catch (error) {
+        return false;
+    }
+
+    if (!challenge || typeof challenge !== "object" || Array.isArray(challenge)) return false;
+    return challenge.email === email.toLowerCase() &&
+        Number.isSafeInteger(challenge.issuedAt) &&
+        Number.isSafeInteger(challenge.expiresAt) &&
+        challenge.issuedAt <= Date.now() &&
+        challenge.expiresAt - challenge.issuedAt === PASSWORD_RESET_CODE_TTL_MS &&
+        challenge.expiresAt > Date.now();
+}
  
 // Step 1: send the reset code. The success message is deliberately vague
 // ("If an account exists...") so it doesn't reveal which emails are registered.
@@ -397,20 +436,30 @@ app.post("/api/request-password-reset", async (req, res) => {
                 error: "Unable to send a reset code. Please try again later."
             });
         }
-        res.json({ message: "If an account exists for this email, a verification code has been sent." });
+        const challenge = createPasswordResetChallenge(email);
+        res.json({
+            message: "If an account exists for this email, a verification code has been sent.",
+            reset_challenge: challenge.token,
+            issued_at: challenge.issuedAt,
+            expires_at: challenge.expiresAt
+        });
     } catch (err) {
         console.error("Password reset email error:", err);
         res.status(500).json({ error: "Unable to send a reset code. Please try again later." });
     }
 });
  
-// Step 2: verify the 8-digit code. A fresh client is used so the recovery
+// Step 2: verify the 6-digit code. A fresh client is used so the recovery
 // session doesn't touch any shared client. Returns a recovery access token.
 app.post("/api/verify-password-reset", async (req, res) => {
     const email = typeof req.body.email === "string" ? req.body.email.trim() : "";
     const code = typeof req.body.code === "string" ? req.body.code.trim() : "";
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\d{8}$/.test(code)) {
-        return res.status(400).json({ error: "Enter a valid email address and eight-digit code." });
+    const challenge = typeof req.body.reset_challenge === "string" ? req.body.reset_challenge : "";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\d{6}$/.test(code)) {
+        return res.status(400).json({ error: "Enter a valid email address and six-digit code." });
+    }
+    if (!isValidPasswordResetChallenge(email, challenge)) {
+        return res.status(410).json({ error: "The verification code expired. Request a new code." });
     }
  
     try {
@@ -459,8 +508,7 @@ app.post("/api/reset-password", async (req, res) => {
  
 // Returns the current user's profile, accessible modules, and assigned rights.
 app.get("/api/me", requireAuth, async (req, res) => {
-    const authUser = await loadCurrentAuthUser(req, res);
-    if (!authUser) return;
+    const authUser = req.user;
     try {
         const permissions = await allowedRights(authUser);
         res.set("Cache-Control", "no-store");
@@ -917,8 +965,8 @@ app.get("/api/customer", requireAuth, requirePasswordSet, requireModule(1), asyn
 //Implement product list API with search, status filter, and page. Only users with module 2 access can view products. 
 // Admins can see all products, while regular users only see active ones. 
 // The latest price for each product is included in the response.
+
 app.get("/api/product", requireAuth, requirePasswordSet, requireModule(2), async (req, res) => {
-    const asOfDate = new Date().toISOString().slice(0, 10);
     const search = String(req.query.search || "").replace(/["\\%*]/g, "").trim().slice(0, 100);
     const status = String(req.query.status || "active");
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
@@ -969,12 +1017,9 @@ app.get("/api/product", requireAuth, requirePasswordSet, requireModule(2), async
     };
     if (!products.length) return res.json({ rows: [], total: count, productCount: productCountResult.count, counts, page, pageSize });
 
-    const { data: prices, error: priceError } = await admin.from("pricehist_active")
-        .select("prodcode, effdate, unitprice")
-        .in("prodcode", products.map(product => product.prodcode))
-        .eq("is_deleted", false)
-        .lte("effdate", asOfDate)
-        .order("effdate", { ascending: false });
+    const { data: prices, error: priceError } = await admin.from("current_product_price")
+        .select("prodcode, unitprice")
+        .in("prodcode", products.map(product => product.prodcode));
     if (priceError) {
         console.error("Product price list error:", priceError);
         return res.status(500).json({ error: "Unable to load products." });
@@ -1293,6 +1338,275 @@ app.post("/api/customer/:custno/restore", requireAuth, requirePasswordSet, requi
     }
     if (!data) return res.status(404).json({ error: "Inactive customer not found." });
     res.json({ message: "Customer restored." });
+});
+
+// Job list and CRUD. Jobs are soft-deleted because job history rows reference job codes.
+app.get("/api/job", requireAuth, requirePasswordSet, requireModule(3), async (req, res) => {
+    const search = String(req.query.search || "").replace(/["\\%*]/g, "").trim().slice(0, 100);
+    const status = String(req.query.status || "active");
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const pageSize = 20;
+    const isAdmin = ["admin", "superadmin"].includes(req.profile.role);
+    if (!["active", "inactive", "all"].includes(status)) {
+        return res.status(400).json({ error: "Status must be active, inactive, or all." });
+    }
+
+    const applySearch = query => search
+        ? query.or(["jobcode", "jobdesc"].map(column => `${column}.ilike."%${search}%"`).join(","))
+        : query;
+    const countQuery = isDeleted => {
+        let query = admin.from("job").select("jobcode", { count: "exact", head: true });
+        if (!isAdmin || isDeleted === false) query = query.eq("is_deleted", false);
+        else if (isDeleted === true) query = query.eq("is_deleted", true);
+        return applySearch(query);
+    };
+
+    let rowsQuery = admin.from("job")
+        .select("jobcode, jobdesc, is_deleted, stamp", { count: "exact" });
+    if (!isAdmin || status === "active") rowsQuery = rowsQuery.eq("is_deleted", false);
+    else if (status === "inactive") rowsQuery = rowsQuery.eq("is_deleted", true);
+    rowsQuery = applySearch(rowsQuery);
+
+    const from = (page - 1) * pageSize;
+    const [rowsResult, activeCount, inactiveCount, allCount] = await Promise.all([
+        rowsQuery.order("jobcode").range(from, from + pageSize - 1),
+        countQuery(false),
+        isAdmin ? countQuery(true) : Promise.resolve({ count: 0, error: null }),
+        countQuery(null)
+    ]);
+    const queryError = rowsResult.error || activeCount.error || inactiveCount.error || allCount.error;
+    if (queryError) {
+        console.error("Job list error:", queryError);
+        return res.status(500).json({ error: "Unable to load jobs." });
+    }
+    res.json({
+        rows: rowsResult.data || [],
+        total: rowsResult.count || 0,
+        counts: {
+            active: activeCount.count || 0,
+            inactive: inactiveCount.count || 0,
+            all: allCount.count || 0
+        },
+        page,
+        pageSize
+    });
+});
+
+app.post("/api/job", requireAuth, requirePasswordSet, requireRight(3, "hr_job_add"), async (req, res) => {
+    const jobcode = text(req.body.jobcode).toUpperCase();
+    const jobdesc = text(req.body.jobdesc);
+    if (!jobcode || !jobdesc) {
+        return res.status(400).json({ error: "Job code and description are required." });
+    }
+    if (!/^[A-Z0-9]{1,4}$/.test(jobcode)) {
+        return res.status(400).json({ error: "Job code must be 1-4 letters or numbers." });
+    }
+    if (jobdesc.length > 20) {
+        return res.status(400).json({ error: "Job description must be 20 characters or fewer." });
+    }
+
+    const { error } = await admin.from("job").insert({ jobcode, jobdesc, is_deleted: false });
+    if (error) {
+        console.error("Job add error:", error);
+        return res.status(error.code === "23505" ? 409 : 400).json({
+            error: error.code === "23505" ? "That job code already exists." : "Unable to add job."
+        });
+    }
+    res.status(201).json({ message: "Job added." });
+});
+
+app.put("/api/job/:jobcode", requireAuth, requirePasswordSet, requireRight(3, "hr_job_edit"), async (req, res) => {
+    const jobdesc = text(req.body.jobdesc);
+    if (!jobdesc) {
+        return res.status(400).json({ error: "Job description is required." });
+    }
+    if (jobdesc.length > 20) {
+        return res.status(400).json({ error: "Job description must be 20 characters or fewer." });
+    }
+
+    const { data, error } = await admin.from("job")
+        .update({ jobdesc })
+        .eq("jobcode", req.params.jobcode)
+        .eq("is_deleted", false)
+        .select("jobcode")
+        .maybeSingle();
+    if (error) {
+        console.error("Job update error:", error);
+        return res.status(500).json({ error: "Unable to update job." });
+    }
+    if (!data) return res.status(404).json({ error: "Active job not found." });
+    res.json({ message: "Job updated." });
+});
+
+app.delete("/api/job/:jobcode", requireAuth, requirePasswordSet, requireRight(3, "hr_job_delete"), async (req, res) => {
+    const { data, error } = await admin.from("job")
+        .update({ is_deleted: true })
+        .eq("jobcode", req.params.jobcode)
+        .eq("is_deleted", false)
+        .select("jobcode")
+        .maybeSingle();
+    if (error) {
+        console.error("Job delete error:", error);
+        const relatedCount = String(error.message || "").match(/(\d+) active related record\(s\) still exist/);
+        if (relatedCount) {
+            return res.status(409).json({
+                error: `Cannot deactivate job. ${relatedCount[1]} active job history record(s) still exist.`
+            });
+        }
+        return res.status(500).json({ error: "Unable to deactivate job." });
+    }
+    if (!data) return res.status(404).json({ error: "Active job not found." });
+    res.json({ message: "Job marked inactive." });
+});
+
+app.post("/api/job/:jobcode/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+    const { data, error } = await admin.from("job")
+        .update({ is_deleted: false })
+        .eq("jobcode", req.params.jobcode)
+        .eq("is_deleted", true)
+        .select("jobcode")
+        .maybeSingle();
+    if (error) {
+        console.error("Job restore error:", error);
+        return res.status(500).json({ error: "Unable to restore job." });
+    }
+    if (!data) return res.status(404).json({ error: "Inactive job not found." });
+    res.json({ message: "Job restored." });
+});
+
+// Department list and CRUD. Departments are soft-deleted because job history
+// rows reference department codes.
+app.get("/api/department", requireAuth, requirePasswordSet, requireModule(3), async (req, res) => {
+    const search = String(req.query.search || "").replace(/["\\%*]/g, "").trim().slice(0, 100);
+    const status = String(req.query.status || "active");
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const pageSize = 20;
+    const isAdmin = ["admin", "superadmin"].includes(req.profile.role);
+    if (!["active", "inactive", "all"].includes(status)) {
+        return res.status(400).json({ error: "Status must be active, inactive, or all." });
+    }
+
+    const applySearch = query => search
+        ? query.or(["deptcode", "deptname"].map(column => `${column}.ilike."%${search}%"`).join(","))
+        : query;
+    const countQuery = isDeleted => {
+        let query = admin.from("department").select("deptcode", { count: "exact", head: true });
+        if (!isAdmin || isDeleted === false) query = query.eq("is_deleted", false);
+        else if (isDeleted === true) query = query.eq("is_deleted", true);
+        return applySearch(query);
+    };
+
+    let rowsQuery = admin.from("department")
+        .select("deptcode, deptname, is_deleted, stamp", { count: "exact" });
+    if (!isAdmin || status === "active") rowsQuery = rowsQuery.eq("is_deleted", false);
+    else if (status === "inactive") rowsQuery = rowsQuery.eq("is_deleted", true);
+    rowsQuery = applySearch(rowsQuery);
+
+    const from = (page - 1) * pageSize;
+    const [rowsResult, activeCount, inactiveCount, allCount] = await Promise.all([
+        rowsQuery.order("deptcode").range(from, from + pageSize - 1),
+        countQuery(false),
+        isAdmin ? countQuery(true) : Promise.resolve({ count: 0, error: null }),
+        countQuery(null)
+    ]);
+    const queryError = rowsResult.error || activeCount.error || inactiveCount.error || allCount.error;
+    if (queryError) {
+        console.error("Department list error:", queryError);
+        return res.status(500).json({ error: "Unable to load departments." });
+    }
+    res.json({
+        rows: rowsResult.data || [],
+        total: rowsResult.count || 0,
+        counts: {
+            active: activeCount.count || 0,
+            inactive: inactiveCount.count || 0,
+            all: allCount.count || 0
+        },
+        page,
+        pageSize
+    });
+});
+
+app.post("/api/department", requireAuth, requirePasswordSet, requireRight(3, "hr_department_add"), async (req, res) => {
+    const deptcode = text(req.body.deptcode).toUpperCase();
+    const deptname = text(req.body.deptname);
+    if (!deptcode || !deptname) {
+        return res.status(400).json({ error: "Department code and description are required." });
+    }
+    if (!/^[A-Z0-9]{1,3}$/.test(deptcode)) {
+        return res.status(400).json({ error: "Department code must be 1-3 letters or numbers." });
+    }
+    if (deptname.length > 20) {
+        return res.status(400).json({ error: "Department description must be 20 characters or fewer." });
+    }
+
+    const { error } = await admin.from("department").insert({ deptcode, deptname, is_deleted: false });
+    if (error) {
+        console.error("Department add error:", error);
+        return res.status(error.code === "23505" ? 409 : 400).json({
+            error: error.code === "23505" ? "That department code already exists." : "Unable to add department."
+        });
+    }
+    res.status(201).json({ message: "Department added." });
+});
+
+app.put("/api/department/:deptcode", requireAuth, requirePasswordSet, requireRight(3, "hr_department_edit"), async (req, res) => {
+    const deptname = text(req.body.deptname);
+    if (!deptname) {
+        return res.status(400).json({ error: "Department description is required." });
+    }
+    if (deptname.length > 20) {
+        return res.status(400).json({ error: "Department description must be 20 characters or fewer." });
+    }
+
+    const { data, error } = await admin.from("department")
+        .update({ deptname })
+        .eq("deptcode", req.params.deptcode)
+        .eq("is_deleted", false)
+        .select("deptcode")
+        .maybeSingle();
+    if (error) {
+        console.error("Department update error:", error);
+        return res.status(500).json({ error: "Unable to update department." });
+    }
+    if (!data) return res.status(404).json({ error: "Active department not found." });
+    res.json({ message: "Department updated." });
+});
+
+app.delete("/api/department/:deptcode", requireAuth, requirePasswordSet, requireRight(3, "hr_department_delete"), async (req, res) => {
+    const { data, error } = await admin.from("department")
+        .update({ is_deleted: true })
+        .eq("deptcode", req.params.deptcode)
+        .eq("is_deleted", false)
+        .select("deptcode")
+        .maybeSingle();
+    if (error) {
+        console.error("Department delete error:", error);
+        const relatedCount = String(error.message || "").match(/(\d+) active related record\(s\) still exist/);
+        if (relatedCount) {
+            return res.status(409).json({
+                error: `Cannot deactivate department. ${relatedCount[1]} active job history record(s) still exist.`
+            });
+        }
+        return res.status(500).json({ error: "Unable to deactivate department." });
+    }
+    if (!data) return res.status(404).json({ error: "Active department not found." });
+    res.json({ message: "Department marked inactive." });
+});
+
+app.post("/api/department/:deptcode/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+    const { data, error } = await admin.from("department")
+        .update({ is_deleted: false })
+        .eq("deptcode", req.params.deptcode)
+        .eq("is_deleted", true)
+        .select("deptcode")
+        .maybeSingle();
+    if (error) {
+        console.error("Department restore error:", error);
+        return res.status(500).json({ error: "Unable to restore department." });
+    }
+    if (!data) return res.status(404).json({ error: "Inactive department not found." });
+    res.json({ message: "Department restored." });
 });
 
 // Export the app so other code (e.g. a serverless host or tests) can use it
