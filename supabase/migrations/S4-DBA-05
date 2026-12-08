@@ -1,0 +1,15 @@
+-- Verify child records exist
+
+SELECT *
+FROM salesdetail
+WHERE transno = 'TR000001';
+
+SELECT *
+FROM payment
+WHERE transno = 'TR000001';
+
+-- Verify delete protection
+
+UPDATE sales
+SET is_deleted = true
+WHERE transno = 'TR000001';
