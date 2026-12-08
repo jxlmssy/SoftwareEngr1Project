@@ -1395,7 +1395,25 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         }
     };
 
-    let hrTab = "employee", hrPage = 1, hrTimer, hrRequest = 0;
+    let hrTab = "employee", hrPage = 1, hrTimer, hrRequest = 0, hrSeparationRefreshTimer = null;
+
+    function scheduleSeparationRefresh() {
+        if (hrSeparationRefreshTimer || hrTab !== "employee") return;
+        const parts = new Intl.DateTimeFormat("en", {
+            timeZone: "Asia/Manila",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit"
+        }).formatToParts(new Date());
+        const part = type => parts.find(item => item.type === type).value;
+        const midnightUtc = Date.UTC(Number(part("year")), Number(part("month")) - 1, Number(part("day")) + 1);
+        const nextManilaMidnight = midnightUtc - 8 * 60 * 60 * 1000;
+
+        hrSeparationRefreshTimer = window.setTimeout(() => {
+            hrSeparationRefreshTimer = null;
+            if (hrTab === "employee") loadHr(hrPage);
+        }, Math.max(nextManilaMidnight - Date.now(), 1000));
+    }
 
     function hrButton(label, action, onClick) {
         const b = document.createElement("button");
@@ -1433,6 +1451,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     }
 
     async function loadHr(page) {
+        if (hrTab === "employee") scheduleSeparationRefresh();
         const cfg = HR_TABS[hrTab];
         const requestNo = ++hrRequest;
         const cacheKey = pageDataCacheKey("hr", page || 1);
@@ -1482,7 +1501,11 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
                 const box = document.createElement("div");
                 box.className = "hr-actions";
                 if (r.is_deleted) {
-                    if (hrIsAdmin()) box.append(hrButton("Restore", "restore", () => hrConfirmEntity(cfg, r, true)));
+                    if (r.is_separated) {
+                        if (hrHasRight(cfg.rights.edit)) box.append(hrButton("Edit ✎", "edit", () => hrOpenEntityForm(cfg, r)));
+                    } else if (hrIsAdmin()) {
+                        box.append(hrButton("Restore", "restore", () => hrConfirmEntity(cfg, r, true)));
+                    }
                 } else {
                     if (cfg === HR_TABS.employee && hrHasRight("hr_jobhist_view")) box.append(hrButton("History", "history", () => openJobHistory(r)));
                     if (hrHasRight(cfg.rights.edit)) box.append(hrButton("Edit ✎", "edit", () => hrOpenEntityForm(cfg, r)));

@@ -1340,31 +1340,45 @@ app.post("/api/customer/:custno/restore", requireAuth, requirePasswordSet, requi
     res.json({ message: "Customer restored." });
 });
 
-// Employee list supports search and soft-delete status filters.
+// Employee status includes both soft deletes and reached separation dates.
 app.get("/api/employee", requireAuth, requirePasswordSet, requireModule(3), async (req, res) => {
     const search = String(req.query.search || "").replace(/["\\%*]/g, "").trim().slice(0, 100);
     const status = String(req.query.status || "active");
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
     const pageSize = 20;
     const isAdmin = ["admin", "superadmin"].includes(req.profile.role);
+    const dateParts = new Intl.DateTimeFormat("en", {
+        timeZone: "Asia/Manila",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).formatToParts(new Date());
+    const manilaDate = type => dateParts.find(part => part.type === type).value;
+    const today = `${manilaDate("year")}-${manilaDate("month")}-${manilaDate("day")}`;
     if (!["active", "inactive", "all"].includes(status)) {
         return res.status(400).json({ error: "Status must be active, inactive, or all." });
     }
 
+    const applyStatus = (query, isDeleted) => {
+        if (!isAdmin || isDeleted === false) {
+            return query.eq("is_deleted", false).or(`sepdate.is.null,sepdate.gt.${today}`);
+        }
+        if (isDeleted === true) {
+            return query.or(`is_deleted.eq.true,sepdate.lte.${today}`);
+        }
+        return query;
+    };
     const applySearch = query => search
         ? query.or(["empno", "firstname", "lastname"].map(column => `${column}.ilike."%${search}%"`).join(","))
         : query;
     const countQuery = isDeleted => {
-        let query = admin.from("employee").select("empno", { count: "exact", head: true });
-        if (!isAdmin || isDeleted === false) query = query.eq("is_deleted", false);
-        else if (isDeleted === true) query = query.eq("is_deleted", true);
-        return applySearch(query);
+        const query = admin.from("employee").select("empno", { count: "exact", head: true });
+        return applySearch(applyStatus(query, isDeleted));
     };
 
     let rowsQuery = admin.from("employee")
         .select("empno, lastname, firstname, gender, birthdate, hiredate, sepdate, is_deleted, stamp", { count: "exact" });
-    if (!isAdmin || status === "active") rowsQuery = rowsQuery.eq("is_deleted", false);
-    else if (status === "inactive") rowsQuery = rowsQuery.eq("is_deleted", true);
+    rowsQuery = applyStatus(rowsQuery, status === "active" ? false : status === "inactive" ? true : null);
     rowsQuery = applySearch(rowsQuery);
 
     const from = (page - 1) * pageSize;
@@ -1379,8 +1393,16 @@ app.get("/api/employee", requireAuth, requirePasswordSet, requireModule(3), asyn
         console.error("Employee list error:", queryError);
         return res.status(500).json({ error: "Unable to load employees." });
     }
+    const rows = (rowsResult.data || []).map(employee => {
+        const isSeparated = !employee.is_deleted && employee.sepdate && employee.sepdate <= today;
+        return {
+            ...employee,
+            is_deleted: Boolean(employee.is_deleted || isSeparated),
+            is_separated: Boolean(isSeparated)
+        };
+    });
     res.json({
-        rows: rowsResult.data || [],
+        rows,
         total: rowsResult.count || 0,
         counts: {
             active: activeCount.count || 0,
@@ -1466,6 +1488,52 @@ app.put("/api/employee/:empno", requireAuth, requirePasswordSet, requireRight(3,
     }
     if (!data) return res.status(404).json({ error: "Active employee not found." });
     res.json({ message: "Employee updated." });
+});
+
+app.delete("/api/employee/:empno", requireAuth, requirePasswordSet, requireRight(3, "hr_employee_delete"), async (req, res) => {
+    const empno = req.params.empno;
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+
+    const { data, error } = await admin.from("employee")
+        .update({ is_deleted: true })
+        .eq("empno", empno)
+        .eq("is_deleted", false)
+        .select("empno")
+        .maybeSingle();
+    if (error) {
+        console.error("Employee delete error:", error);
+        const relatedCount = String(error.message || "").match(/(\d+) active related record\(s\) still exist/);
+        if (relatedCount) {
+            return res.status(409).json({
+                error: `Cannot deactivate employee. ${relatedCount[1]} active job history or sales record(s) still exist.`
+            });
+        }
+        return res.status(500).json({ error: "Unable to deactivate employee." });
+    }
+    if (!data) return res.status(404).json({ error: "Active employee not found." });
+    res.json({ message: "Employee marked inactive." });
+});
+
+app.post("/api/employee/:empno/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+    const empno = req.params.empno;
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+
+    const { data, error } = await admin.from("employee")
+        .update({ is_deleted: false })
+        .eq("empno", empno)
+        .eq("is_deleted", true)
+        .select("empno")
+        .maybeSingle();
+    if (error) {
+        console.error("Employee restore error:", error);
+        return res.status(500).json({ error: "Unable to restore employee." });
+    }
+    if (!data) return res.status(404).json({ error: "Inactive employee not found." });
+    res.json({ message: "Employee restored." });
 });
 
 // Job list and CRUD. Jobs are soft-deleted because job history rows reference job codes.
