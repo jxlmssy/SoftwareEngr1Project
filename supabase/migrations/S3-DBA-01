@@ -1,0 +1,23 @@
+CREATE OR REPLACE VIEW employee_current_job_department AS
+SELECT
+    e.empno,
+    e.lastname,
+    e.firstname,
+    j.jobcode,
+    j.jobdesc,
+    d.deptcode,
+    d.deptname,
+    jh.salary,
+    jh.effdate
+FROM employee e
+JOIN jobhistory jh
+    ON e.empno = jh.empno
+JOIN job j
+    ON jh.jobcode = j.jobcode
+JOIN department d
+    ON jh.deptcode = d.deptcode
+WHERE jh.effdate = (
+    SELECT MAX(jh2.effdate)
+    FROM jobhistory jh2
+    WHERE jh2.empno = e.empno
+);
