@@ -1,4 +1,3 @@
-
 document.addEventListener("DOMContentLoaded", function () {
     // Base path for every API call
     const API = "/api";
@@ -24,9 +23,13 @@ document.addEventListener("DOMContentLoaded", function () {
     const userManagementFeedback = document.getElementById("userManagementFeedback");
     const addUserModal = document.getElementById("addUserModal");
     const editUserModal = document.getElementById("editUserModal");
+    const customerEl = id => document.getElementById(id);
 
     // Dashboard state 
     let currentUserRole = "user";   // "user" | "admin" | "superadmin"
+    let currentUserRights = new Set();
+    let currentUserModules = new Set();
+    let moduleAccessRequest = 0;
     let usersLoaded = false;        // true once the users table has been fetched (avoids refetching)
     let usersById = new Map();      // lookup of users by id, used by the Edit/Rights buttons
 
@@ -77,10 +80,13 @@ document.addEventListener("DOMContentLoaded", function () {
     let firstLoginMode = false;      // true when a user must set a new password right after logging in
     let resetFlow = "request";       // reset-password step: "request" -> "verify" -> "recovery" -> "complete" (or "first-login")
     let recoveryAccessToken = "";    // temporary token returned after the emailed code is verified
+    let resetChallengeToken = "";
+    let resetCodeCountdownInterval = null;
+    let resetCodeDeadline = 0;
 
     // Pairs of (input id, error element id), used for bulk validation/clearing
     const signInFields = [{ input: "signInEmail", error: "signInEmailError" }, { input: "signInPassword", error: "signInPasswordError" }];
-    const registerFields = [{ input: "registerUsername", error: "registerUsernameError" }, { input: "registerEmail", error: "registerEmailError" }, { input: "registerPassword", error: "registerPasswordError" }, { input: "confirmPassword", error: "confirmPasswordError" }];
+    const registerFields = [{ input: "registerEmail", error: "registerEmailError" }, { input: "registerPassword", error: "registerPasswordError" }, { input: "confirmPassword", error: "confirmPasswordError" }];
     const resetFields = [{ input: "resetEmail", error: "resetEmailError" }, { input: "resetCode", error: "resetCodeError" }, { input: "newPassword", error: "newPasswordError" }, { input: "confirmNewPassword", error: "confirmNewPasswordError" }];
 
    
@@ -122,7 +128,10 @@ document.addEventListener("DOMContentLoaded", function () {
         let token = sessionStorage.getItem("access_token");
         if (!token) return null;
 
-        let res = await fetch(API + "/me", { headers: { Authorization: "Bearer " + token } });
+        let res = await fetch(API + "/me", {
+            headers: { Authorization: "Bearer " + token },
+            cache: "no-store"
+        });
 
         if (res.status === 401) {
             const refresh = sessionStorage.getItem("refresh_token");
@@ -131,7 +140,10 @@ document.addEventListener("DOMContentLoaded", function () {
             if (!r.ok) return null;
             saveSession(r.data);
             token = r.data.access_token;
-            res = await fetch(API + "/me", { headers: { Authorization: "Bearer " + token } });
+            res = await fetch(API + "/me", {
+                headers: { Authorization: "Bearer " + token },
+                cache: "no-store"
+            });
         }
 
         if (!res.ok) return null;
@@ -159,8 +171,76 @@ document.addEventListener("DOMContentLoaded", function () {
         authModalOverlay.classList.add("hidden");
         document.body.style.overflow = "";
         clearErrors([...signInFields, ...registerFields, ...resetFields]);
+        clearResetCodeChallenge();
         recoveryAccessToken = "";
         if (!firstLoginMode) resetFlow = "request";
+    }
+
+    function clearResetCodeChallenge() {
+        if (resetCodeCountdownInterval !== null) {
+            clearInterval(resetCodeCountdownInterval);
+            resetCodeCountdownInterval = null;
+        }
+        resetChallengeToken = "";
+        resetCodeDeadline = 0;
+        const countdown = document.getElementById("resetCodeCountdown");
+        countdown.textContent = "";
+        countdown.classList.remove("expired");
+    }
+
+    function expirePasswordResetCode() {
+        clearResetCodeChallenge();
+        document.getElementById("resetCode").value = "";
+        document.getElementById("resetCode").disabled = true;
+        document.getElementById("resetSubmitButton").disabled = true;
+        const countdown = document.getElementById("resetCodeCountdown");
+        countdown.textContent = "Code expired. Request a new code.";
+        countdown.classList.add("expired");
+        resetMessage.textContent = "Your code has expired. Request a new code.";
+        resetMessage.className = "form-message error";
+    }
+
+    function startResetCodeCountdown(data) {
+        clearResetCodeChallenge();
+        const issuedAt = Number(data && data.issued_at);
+        const expiresAt = Number(data && data.expires_at);
+        const duration = expiresAt - issuedAt;
+        const codeInput = document.getElementById("resetCode");
+        const submitButton = document.getElementById("resetSubmitButton");
+        const countdown = document.getElementById("resetCodeCountdown");
+
+        if (!data || typeof data.reset_challenge !== "string" || !data.reset_challenge ||
+            !Number.isSafeInteger(issuedAt) ||
+            !Number.isSafeInteger(expiresAt) ||
+            duration <= 0) {
+            resetMessage.textContent = "Unable to start the code expiration timer. Request a new code.";
+            resetMessage.className = "form-message error";
+            codeInput.disabled = true;
+            submitButton.disabled = true;
+            return false;
+        }
+
+        resetChallengeToken = data.reset_challenge;
+        resetCodeDeadline = performance.now() + duration;
+        codeInput.value = "";
+        codeInput.disabled = false;
+        submitButton.disabled = false;
+        countdown.classList.remove("expired");
+
+        const updateCountdown = () => {
+            const remaining = Math.max(0, resetCodeDeadline - performance.now());
+            const totalSeconds = Math.ceil(remaining / 1000);
+            const minutes = Math.floor(totalSeconds / 60);
+            const seconds = String(totalSeconds % 60).padStart(2, "0");
+            countdown.textContent = `Code expires in ${minutes}:${seconds}`;
+
+            if (remaining > 0) return;
+            expirePasswordResetCode();
+        };
+
+        updateCountdown();
+        resetCodeCountdownInterval = setInterval(updateCountdown, 1000);
+        return true;
     }
 
     // Show only one of: sign in / register / reset password
@@ -176,6 +256,7 @@ document.addEventListener("DOMContentLoaded", function () {
     // Reuses the reset-password screen to force a new password on first login
     // (e.g. when an admin created the account with a temporary password).
     function showFirstLoginPassword() {
+        clearResetCodeChallenge();
         openModal(resetScreen);
         firstLoginMode = true;
         resetFlow = "first-login";
@@ -196,17 +277,20 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // Reset step 1: ask for the email so a verification code can be sent
     function showResetRequest() {
+        clearResetCodeChallenge();
         firstLoginMode = false;
         resetFlow = "request";
         recoveryAccessToken = "";
         document.getElementById("resetEmail").readOnly = false;
         document.getElementById("resetEmailGroup").classList.remove("hidden");
         document.getElementById("resetCodeGroup").classList.add("hidden");
+        document.getElementById("resetCode").disabled = false;
+        document.getElementById("resetSubmitButton").disabled = false;
         document.getElementById("newPasswordGroup").classList.add("hidden");
         document.getElementById("confirmNewPasswordGroup").classList.add("hidden");
         document.getElementById("resetSubmitButton").classList.remove("hidden");
         document.getElementById("resetHeading").textContent = "Reset password";
-        document.getElementById("resetSubtitle").textContent = "Enter your email address and we'll send you an eight-digit verification code.";
+        document.getElementById("resetSubtitle").textContent = "Enter your email address and we'll send you a six-digit verification code.";
         document.getElementById("resetSubmitButton").textContent = "Send Code";
         resetMessage.textContent = "";
         resetMessage.className = "form-message";
@@ -217,10 +301,12 @@ document.addEventListener("DOMContentLoaded", function () {
     function showResetCode() {
         resetFlow = "verify";
         document.getElementById("resetHeading").textContent = "Reset your password";
-        document.getElementById("resetSubtitle").textContent = "Enter the eight-digit code sent to your email.";
+        document.getElementById("resetSubtitle").textContent = "Enter the six-digit code sent to your email.";
         document.getElementById("resetEmail").readOnly = true;
         document.getElementById("resetEmailGroup").classList.remove("hidden");
         document.getElementById("resetCodeGroup").classList.remove("hidden");
+        document.getElementById("resetCode").disabled = false;
+        document.getElementById("resetSubmitButton").disabled = false;
         document.getElementById("newPasswordGroup").classList.add("hidden");
         document.getElementById("confirmNewPasswordGroup").classList.add("hidden");
         document.getElementById("resetSubmitButton").classList.remove("hidden");
@@ -229,6 +315,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // Reset step 3: code accepted -> let the user pick a new password
     function showVerifiedResetPassword() {
+        clearResetCodeChallenge();
         resetFlow = "recovery";
         document.getElementById("resetHeading").textContent = "Choose a new password";
         document.getElementById("resetSubtitle").textContent = "Enter and confirm your new password to finish resetting your account.";
@@ -238,6 +325,7 @@ document.addEventListener("DOMContentLoaded", function () {
         document.getElementById("newPasswordGroup").classList.remove("hidden");
         document.getElementById("confirmNewPasswordGroup").classList.remove("hidden");
         document.getElementById("resetSubmitButton").classList.remove("hidden");
+        document.getElementById("resetSubmitButton").disabled = false;
         document.getElementById("resetSubmitButton").textContent = "Reset Password";
         resetMessage.textContent = "";
         resetMessage.className = "form-message";
@@ -246,20 +334,86 @@ document.addEventListener("DOMContentLoaded", function () {
  
     // MODULE ACCESS (which sidebar modules a user may see)
 
-    // Admins/superadmins see every module. Regular users only see modules
-    // listed in their profile (/me -> modules). Elements carry a
-async function applyModuleAccess(role) {
-    const isAdmin = ["admin", "superadmin"].includes(role);
-    let modules = [];
-    if (!isAdmin) {
-        const me = await fetchMe();
-        modules = (me && me.modules) || [];
-
-    }
+    // All roles only see modules listed in their profile (/me -> modules).
+    // Elements carry a data-module-access attribute holding the module id.
+async function applyModuleAccess(userDetails) {
+    const requestId = ++moduleAccessRequest;
+    document.querySelectorAll("[data-module-access]").forEach(el => el.classList.add("hidden"));
+    const me = userDetails || await fetchMe();
+    if (requestId !== moduleAccessRequest) return currentUserModules.has(1);
+    const modules = (me && me.modules) || [];
+    const permissions = (me && Array.isArray(me.permissions)) ? me.permissions : [];
     const allowed = new Set(modules.map(Number));
+    currentUserRights = new Set(permissions);
+    currentUserModules = allowed;
     document.querySelectorAll("[data-module-access]").forEach(el => {
-        el.classList.toggle("hidden", !(isAdmin || allowed.has(Number(el.dataset.moduleAccess))));
+        el.classList.toggle("hidden", !allowed.has(Number(el.dataset.moduleAccess)));
     });
+    updateCustomerActionVisibility();
+    updateProductActionVisibility();
+    return allowed.has(1);
+}
+
+function canUseCustomerRight(right) {
+    return currentUserModules.has(1) && currentUserRights.has(right);
+}
+
+function canRestoreCustomers() {
+    return currentUserModules.has(1) &&
+        ["admin", "superadmin"].includes(currentUserRole);
+}
+
+function updateCustomerActionVisibility() {
+    customerEl("addCustomerBtn").classList.toggle("hidden", !canUseCustomerRight("customer_add"));
+    customerEl("addFirstCustomerBtn").classList.toggle("hidden", !canUseCustomerRight("customer_add"));
+    const actions = customerEl("customersTableBody").querySelectorAll(".customer-edit-action");
+    actions.forEach(action => {
+        action.querySelectorAll("[data-customer-action]").forEach(button => {
+            const actionType = button.dataset.customerAction;
+            const allowed = actionType === "edit"
+                ? canUseCustomerRight("customer_edit")
+                : actionType === "delete"
+                    ? canUseCustomerRight("customer_delete")
+                    : canRestoreCustomers();
+            button.classList.toggle("hidden", !allowed);
+        });
+        action.classList.toggle("hidden", !action.querySelector("[data-customer-action]:not(.hidden)"));
+    });
+    customerEl("customerActionHeader").classList.toggle(
+        "hidden",
+        !Array.from(actions).some(action => !action.classList.contains("hidden"))
+    );
+}
+
+function updateProductActionVisibility() {
+    const hasProductAccess = currentUserModules.has(2);
+    const canAdd = hasProductAccess && currentUserRights.has("product_add");
+    const canEdit = hasProductAccess && currentUserRights.has("product_edit");
+    const canDelete = hasProductAccess && currentUserRights.has("product_delete");
+    const canRestore = hasProductAccess &&
+        ["admin", "superadmin"].includes(currentUserRole);
+    const canManagePrices = hasProductAccess && (canRestore ||
+        currentUserRights.has("product_price_add") ||
+        currentUserRights.has("product_price_edit") ||
+        currentUserRights.has("product_price_delete"));
+    document.getElementById("productAddBtn").classList.toggle("hidden", !canAdd);
+    document.getElementById("productsAddFirstBtn").classList.toggle("hidden", !canAdd);
+    const actions = document.getElementById("productsTableBody").querySelectorAll(".product-edit-action");
+    actions.forEach(action => {
+        action.querySelectorAll("[data-product-action]").forEach(button => {
+            const actionType = button.dataset.productAction;
+            const allowed = actionType === "edit" ? canEdit
+                : actionType === "delete" ? canDelete
+                    : actionType === "prices" ? canManagePrices
+                        : canRestore;
+            button.classList.toggle("hidden", !allowed);
+        });
+        action.classList.toggle("hidden", !action.querySelector("[data-product-action]:not(.hidden)"));
+    });
+    document.getElementById("productActionHeader").classList.toggle(
+        "hidden",
+        !Array.from(actions).some(action => !action.classList.contains("hidden"))
+    );
 }
 
     // DASHBOARD NAVIGATION
@@ -267,12 +421,15 @@ async function applyModuleAccess(role) {
     // Switch from the landing page to the dashboard after a successful login:
     // sets the user's name/role badge, shows or hides admin-only items,
     // applies module access, and swaps the visible view.
-    function navigateToDashboard(name, role, modules) {
+    async function navigateToDashboard(name, role, userDetails) {
         const userName = name || "User";
         // Normalise the role; anything unknown becomes plain "user"
         currentUserRole = ["admin", "superadmin"].includes(String(role || "").toLowerCase())
             ? String(role).toLowerCase()
             : "user";
+        currentUserRights = new Set();
+        currentUserModules = new Set();
+        moduleAccessRequest += 1;
             resetDashboardState();
         document.getElementById("dashUserName").textContent = userName;
         const roleBadge = document.getElementById("dashUserRole");
@@ -286,7 +443,7 @@ async function applyModuleAccess(role) {
         administrationLabel.classList.toggle("hidden", !canManageUsers);
         // Hide nav buttons for pages this role may not view (module-gated ones are handled below)
          document.querySelectorAll("[data-dashboard-page]:not([data-module-access])").forEach(b => b.classList.toggle("hidden", !canViewPage(b.dataset.dashboardPage)));
-        applyModuleAccess(currentUserRole); 
+        await applyModuleAccess(userDetails);
         document.getElementById("bannerUserName").textContent = userName.split(" ")[0]; // first name in welcome banner
         closeModal();
         landingView.classList.add("hidden");
@@ -298,32 +455,1417 @@ async function applyModuleAccess(role) {
     // roles: null = everyone; otherwise only the listed roles.
  const PAGES = {
     dashboard: { title: "Dashboard",       roles: null },
-    customers: { title: "Customers",       roles: null },
-    products:  { title: "Products",        roles: null },
-    hr:        { title: "Human Resources", roles: null },
-    sales:     { title: "Sales",           roles: null },
-    reports:   { title: "Reports",         roles: null },
+    customers: { title: "Customers",       roles: null, module: 1 },
+    products:  { title: "Products",        roles: null, module: 2 },
+    hr:        { title: "Human Resources", roles: null, module: 3 },
+    sales:     { title: "Sales",           roles: null, module: 4 },
+    reports:   { title: "Reports",         roles: null, module: 5 },
     users:     { title: "User Management", roles: ["admin", "superadmin"] }
     };
 
-    // True if the current role is allowed to open the given page
+    // True if the current role and module permissions allow opening the page
     function canViewPage(page) {
         const p = PAGES[page];
-        return Boolean(p) && (!p.roles || p.roles.includes(currentUserRole));
+        return Boolean(p) &&
+            (!p.roles || p.roles.includes(currentUserRole)) &&
+            (p.module === undefined || currentUserModules.has(p.module));
     }
 
-    // Show one dashboard page and hide the others; update the title and the
-    // active sidebar button; lazily load data the first time a page is opened.
+    const PAGE_DATA_CACHE_TTL = 30000;
+    const pageDataCache = new Map();
+
+    function pageDataCacheKey(page, pageNumber) {
+        const searchId = page === "customers" ? "customerSearch"
+            : page === "products" ? "productSearch"
+                : "hrSearch";
+        const statusId = page === "customers" ? "customerStatus"
+            : page === "products" ? "productStatus"
+                : "hrStatus";
+        const search = document.getElementById(searchId).value.trim();
+        const status = document.getElementById(statusId).value;
+        const tab = page === "hr" ? hrTab : "";
+        return JSON.stringify([page, tab, search, status, pageNumber]);
+    }
+
+    function hasFreshPageData(page, pageNumber) {
+        const loadedAt = pageDataCache.get(pageDataCacheKey(page, pageNumber));
+        return loadedAt !== undefined && Date.now() - loadedAt < PAGE_DATA_CACHE_TTL;
+    }
+
+    function rememberPageData(key) {
+        pageDataCache.set(key, Date.now());
+    }
+
+    // Use the permissions loaded at login; do not delay navigation with a refresh request.
     function showDashboardPage(page) {
-       if (!canViewPage(page)) page = "dashboard"; // fall back if not permitted
+        if (!canViewPage(page)) page = "dashboard"; // fall back if not permitted
+        if (page !== "customers" && page !== "products" && page !== "hr") hideConnectionError();
         document.querySelectorAll("[data-page-view]").forEach(el =>
             el.classList.toggle("hidden", el.dataset.pageView !== page));
         document.querySelector(".dash-page-title").textContent = PAGES[page].title;
         document.querySelectorAll("[data-dashboard-page]").forEach(b =>
             b.classList.toggle("active", b.dataset.dashboardPage === page));
         if (page === "users" && !usersLoaded) loadUsers();
-        if (TABLE_PAGES[page] && !tablePagesLoaded[page]) loadTablePage(page);
+        if (page === "products") {
+            if (!hasFreshPageData("products", 1)) loadProducts(1);
+        } else if (page === "hr") {
+            if (!hasFreshPageData("hr", 1)) loadHr(1);
+        } else if (TABLE_PAGES[page] && !tablePagesLoaded[page]) {
+            loadTablePage(page);
+        }
+
+        if (page === "customers" && !hasFreshPageData("customers", 1)) loadCustomers(1);
     }
+
+    let customerPage = 1, customerTimer, customerRequest = 0, editingCustno = null;
+    let customerLastRequestedAt = 0;
+    let productPage = 1, productTimer, productRequest = 0, editingProdcode = null;
+const customerHeaders = () => ({
+    "Content-Type": "application/json",
+    Authorization: "Bearer " + sessionStorage.getItem("access_token")
+});
+
+let connectionRetryAction = null;
+
+function hideConnectionError() {
+    document.getElementById("connectionErrorToast").classList.add("hidden");
+    connectionRetryAction = null;
+}
+
+function showConnectionError(moduleName, retryAction) {
+    if (navigator.onLine !== false) {
+        hideConnectionError();
+        return;
+    }
+    document.getElementById("connectionErrorTitle").textContent = `Couldn't load ${moduleName}`;
+    connectionRetryAction = retryAction;
+    document.getElementById("connectionErrorToast").classList.remove("hidden");
+}
+
+document.getElementById("connectionRetryBtn").addEventListener("click", () => {
+    const retry = connectionRetryAction;
+    hideConnectionError();
+    if (retry) retry();
+});
+
+window.addEventListener("offline", () => {
+    if (!document.getElementById("productsView").classList.contains("hidden")) {
+        showConnectionError("products", () => loadProducts(productPage));
+    } else if (!document.getElementById("customersView").classList.contains("hidden")) {
+        showConnectionError("customers", () => loadCustomers(customerPage));
+    } else if (!document.getElementById("hrView").classList.contains("hidden")) {
+        showConnectionError("human resources", () => loadHr(hrPage));
+    }
+});
+window.addEventListener("online", hideConnectionError);
+
+function updateStatusFilter(filterId, status, counts) {
+    const filter = document.getElementById(filterId);
+    filter.querySelectorAll(".status-filter-button").forEach(button => {
+        const selected = button.dataset.status === status;
+        button.classList.toggle("active", selected);
+        button.setAttribute("aria-pressed", String(selected));
+        if (counts && Object.prototype.hasOwnProperty.call(counts, button.dataset.status)) {
+            button.querySelector("[data-count]").textContent = counts[button.dataset.status];
+        }
+    });
+}
+
+async function loadCustomers(page) {
+    const requestNo = ++customerRequest;
+    customerLastRequestedAt = Date.now();
+    const cacheKey = pageDataCacheKey("customers", page);
+    pageDataCache.delete(cacheKey);
+    const tbody = customerEl("customersTableBody");
+    hideConnectionError();
+    const params = new URLSearchParams({
+        search: customerEl("customerSearch").value.trim(),
+        status: customerEl("customerStatus").value,
+        page
+    });
+    setCustomerEmptyState(false);
+    if (!tbody.children.length) setTableState(tbody, "Loading...", 7);
+    updateCustomerActionVisibility();
+    try {
+        const res = await fetch(API + "/customer?" + params, { headers: customerHeaders() });
+        const data = await res.json();
+        if (requestNo !== customerRequest) return;
+        if (!res.ok) return setTableState(tbody, data.error || "Unable to load data.", 7);
+        updateStatusFilter("customerStatusFilter", params.get("status"), data.counts);
+
+        customerPage = data.page;
+        const pages = Math.max(Math.ceil(data.total / data.pageSize), 1);
+        if (page > pages && data.total > 0) return loadCustomers(pages);
+        rememberPageData(cacheKey);
+        customerEl("customerPageInfo").textContent = `Page ${data.page} of ${pages}`;
+        customerEl("customerPrev").disabled = data.page <= 1;
+        customerEl("customerNext").disabled = data.page >= pages;
+        if (!data.rows.length) {
+            if (!params.get("search") && customerEl("customerStatus").value === "active" && data.total === 0) {
+                setCustomerEmptyState(true);
+                tbody.replaceChildren();
+                return;
+            }
+            return setTableState(tbody, "No records found.", 7);
+        }
+
+        tbody.replaceChildren(...data.rows.map(c => {
+            const tr = document.createElement("tr");
+            tr.classList.toggle("inactive-row", Boolean(c.is_deleted));
+            const action = document.createElement("td");
+            action.className = "customer-edit-action user-actions-cell";
+            if (c.is_deleted) {
+                if (["admin", "superadmin"].includes(currentUserRole)) {
+                    action.append(createCustomerActionButton("Restore", "restore", "restore", () => confirmCustomerAction(c, "restore")));
+                }
+            } else {
+                if (currentUserModules.has(1) && currentUserRights.has("customer_edit")) {
+                    action.append(createCustomerActionButton("Edit ✎", "", "edit", () => openCustomerModal(c)));
+                }
+                if (currentUserModules.has(1) && currentUserRights.has("customer_delete")) {
+                    action.append(createCustomerActionButton("Delete", "disapprove", "delete", () => confirmCustomerAction(c, "delete")));
+                }
+            }
+            if (!action.childElementCount) action.classList.add("hidden");
+            tr.append(
+                createUserCell(c.custno), createUserCell(c.custname),
+                createUserCell(c.address), createUserCell(c.payterm),
+                statusCell(c.is_deleted ? "inactive" : "active"),
+                createUserCell(fmtStamp(c.stamp),
+                    `stamp-cell${c.is_deleted ? " inactive-stamp-cell" : ""}`), action
+            );
+            return tr;
+        }));
+        updateCustomerActionVisibility();
+    } catch (err) {
+        if (requestNo !== customerRequest) return;
+        console.error("Load customers error:", err);
+        if (!tbody.children.length || tbody.querySelector(".users-table-state")) {
+            setTableState(tbody, "Unable to connect to the server.", 7);
+        }
+        showConnectionError("customers", () => loadCustomers(page));
+    }
+}
+
+function setCustomerEmptyState(isEmpty) {
+    customerEl("customerEmptyState").classList.toggle("hidden", !isEmpty);
+    customerEl("customersTableBody").closest("table").classList.toggle("hidden", isEmpty);
+    customerEl("customerListToolbar").classList.toggle("hidden", isEmpty);
+}
+
+function createCustomerActionButton(label, variant, action, onClick) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "user-action-btn" + (variant ? " " + variant : "");
+    button.dataset.customerAction = action;
+    button.textContent = label;
+    button.addEventListener("click", onClick);
+    return button;
+}
+
+let pendingCustomerAction = null;
+
+function confirmCustomerAction(customer, action) {
+    pendingCustomerAction = { custno: customer.custno, action };
+    const isRestore = action === "restore";
+    customerEl("customerActionTitle").textContent = isRestore ? "Restore customer?" : "Delete customer?";
+    customerEl("customerActionDescription").textContent = isRestore
+        ? `${customer.custno} - ${customer.custname} will become Active again.`
+        : `${customer.custno} - ${customer.custname} will be marked Inactive. You can restore it later.`;
+    customerEl("customerActionMessage").textContent = "";
+    const confirmButton = customerEl("confirmCustomerActionBtn");
+    confirmButton.textContent = isRestore ? "Restore" : "Delete";
+    confirmButton.classList.toggle("restore", isRestore);
+    confirmButton.disabled = false;
+    customerEl("customerActionModal").classList.remove("hidden");
+}
+
+function closeCustomerActionModal() {
+    pendingCustomerAction = null;
+    customerEl("customerActionModal").classList.add("hidden");
+}
+
+async function submitCustomerAction() {
+    if (!pendingCustomerAction) return;
+    const { custno, action } = pendingCustomerAction;
+    const button = customerEl("confirmCustomerActionBtn");
+    button.disabled = true;
+    try {
+        const isRestore = action === "restore";
+        const endpoint = API + "/customer/" + encodeURIComponent(custno) + (isRestore ? "/restore" : "");
+        const response = await fetch(endpoint, {
+            method: isRestore ? "POST" : "DELETE",
+            headers: customerHeaders()
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            customerEl("customerActionMessage").textContent = data.error || "Unable to update customer status.";
+            return;
+        }
+        closeCustomerActionModal();
+        await loadCustomers(customerPage);
+    } catch (error) {
+        console.error("Customer status update error:", error);
+        customerEl("customerActionMessage").textContent = "Unable to connect to the server.";
+    } finally {
+        button.disabled = false;
+    }
+}
+
+// No customer = Add form; with a customer = Edit form
+function openCustomerModal(c) {
+    if (c ? !canUseCustomerRight("customer_edit") : !canUseCustomerRight("customer_add")) return;
+    editingCustno = c ? c.custno : null;
+    customerEl("customerForm").reset();
+    customerEl("customerMessage").textContent = "";
+    customerEl("customerModalTitle").textContent = c ? "Edit Customer" : "Add Customer";
+    customerEl("customerModalSubtitle").textContent = c
+        ? "To edit customer's details, fill out the following."
+        : "To add customer, fill out the following.";
+    customerEl("customerSubmitBtn").textContent = c ? "Update edit" : "Save edit";
+    customerEl("custNo").readOnly = Boolean(c);
+    if (c) {
+        customerEl("custNo").value = c.custno;
+        customerEl("custName").value = c.custname || "";
+        customerEl("custAddress").value = c.address || "";
+        customerEl("custPayterm").value = c.payterm || "";
+    }
+    customerEl("customerModal").classList.remove("hidden");
+}
+
+customerEl("customerForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    const submit = customerEl("customerSubmitBtn");
+    submit.disabled = true;
+    try {
+        const res = await fetch(API + "/customer" + (editingCustno ? "/" + encodeURIComponent(editingCustno) : ""), {
+            method: editingCustno ? "PUT" : "POST",
+            headers: customerHeaders(),
+            body: JSON.stringify({
+                custno: customerEl("custNo").value,
+                custname: customerEl("custName").value,
+                address: customerEl("custAddress").value,
+                payterm: customerEl("custPayterm").value
+            })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            customerEl("customerMessage").textContent = data.error || "Unable to save.";
+            return;
+        }
+        customerEl("customerModal").classList.add("hidden");
+        loadCustomers(editingCustno ? customerPage : 1);
+    } catch (err) {
+        customerEl("customerMessage").textContent = "Unable to connect to the server.";
+    } finally {
+        submit.disabled = false;
+    }
+});
+
+customerEl("addCustomerBtn").addEventListener("click", () => openCustomerModal());
+customerEl("addFirstCustomerBtn").addEventListener("click", () => openCustomerModal());
+customerEl("closeCustomerBtn").addEventListener("click", () => customerEl("customerModal").classList.add("hidden"));
+customerEl("customerSearch").addEventListener("input", () => {
+    clearTimeout(customerTimer);
+    customerTimer = setTimeout(() => loadCustomers(1), 300);
+});
+customerEl("customerStatusFilter").addEventListener("click", event => {
+    const button = event.target.closest("[data-status]");
+    if (!button) return;
+    customerEl("customerStatus").value = button.dataset.status;
+    updateStatusFilter("customerStatusFilter", button.dataset.status);
+    loadCustomers(1);
+});
+customerEl("customerPrev").addEventListener("click", () => loadCustomers(customerPage - 1));
+customerEl("customerNext").addEventListener("click", () => loadCustomers(customerPage + 1));
+customerEl("confirmCustomerActionBtn").addEventListener("click", submitCustomerAction);
+customerEl("cancelCustomerActionBtn").addEventListener("click", closeCustomerActionModal);
+customerEl("closeCustomerActionBtn").addEventListener("click", closeCustomerActionModal);
+customerEl("customerActionModal").addEventListener("click", event => {
+    if (event.target === customerEl("customerActionModal")) closeCustomerActionModal();
+});
+
+async function loadProducts(page) {
+    const requestNo = ++productRequest;
+    const cacheKey = pageDataCacheKey("products", page);
+    pageDataCache.delete(cacheKey);
+    const tbody = document.getElementById("productsTableBody");
+    hideConnectionError();
+    const params = new URLSearchParams({
+        search: document.getElementById("productSearch").value.trim(),
+        status: document.getElementById("productStatus").value,
+        page
+    });
+    setProductEmptyState(false);
+    if (!tbody.children.length) setTableState(tbody, "Loading...", 7);
+    updateProductActionVisibility();
+    try {
+        const response = await fetch(API + "/product?" + params, {
+            headers: { Authorization: "Bearer " + sessionStorage.getItem("access_token") }
+        });
+        const data = await response.json();
+        if (requestNo !== productRequest) return;
+        if (!response.ok) {
+            setTableState(tbody, data.error || "Unable to load products.", 7);
+            return;
+        }
+        updateStatusFilter("productStatusFilter", params.get("status"), data.counts);
+
+        productPage = data.page;
+        const pages = Math.max(Math.ceil(data.total / data.pageSize), 1);
+        if (page > pages && data.total > 0) return loadProducts(pages);
+        rememberPageData(cacheKey);
+        document.getElementById("productPageInfo").textContent = `Page ${data.page} of ${pages}`;
+        document.getElementById("productPrev").disabled = data.page <= 1;
+        document.getElementById("productNext").disabled = data.page >= pages;
+        if (!data.rows.length) {
+            if (!params.get("search") && data.productCount === 0) {
+                tbody.replaceChildren();
+                setProductEmptyState(true);
+                return;
+            }
+            setTableState(tbody, "No records found.", 7);
+            return;
+        }
+
+        tbody.replaceChildren(...data.rows.map(product => {
+            const row = document.createElement("tr");
+            row.classList.toggle("inactive-row", Boolean(product.is_deleted));
+            const action = document.createElement("td");
+            action.className = "product-edit-action user-actions-cell";
+            if (product.is_deleted) {
+                if (["admin", "superadmin"].includes(currentUserRole)) {
+                    action.append(createProductActionButton("Restore", "restore", "restore", () => confirmProductAction(product, "restore")));
+                }
+            } else {
+                if (currentUserModules.has(2) && (["admin", "superadmin"].includes(currentUserRole) ||
+                    currentUserRights.has("product_price_add") ||
+                    currentUserRights.has("product_price_edit") ||
+                    currentUserRights.has("product_price_delete"))) {
+                    action.append(createProductActionButton("Prices", "", "prices", () => openPriceHistory(product)));
+                }
+                if (currentUserModules.has(2) && currentUserRights.has("product_edit")) {
+                    action.append(createProductActionButton("Edit ✎", "edit", "edit", () => openProductModal(product)));
+                }
+                if (currentUserModules.has(2) && currentUserRights.has("product_delete")) {
+                    action.append(createProductActionButton("Delete", "disapprove", "delete", () => confirmProductAction(product, "delete")));
+                }
+            }
+            if (!action.childElementCount) action.classList.add("hidden");
+            row.append(
+                createUserCell(product.prodcode),
+                createUserCell(product.description),
+                createUserCell(product.unit),
+                createUserCell(product.price == null ? "" : doll(product.price)),
+                statusCell(product.is_deleted ? "inactive" : "active"),
+                createUserCell(fmtStamp(product.stamp),
+                    `stamp-cell${product.is_deleted ? " inactive-stamp-cell" : ""}`),
+                action
+            );
+            return row;
+        }));
+        updateProductActionVisibility();
+    } catch (error) {
+        if (requestNo !== productRequest) return;
+        console.error("Load products error:", error);
+        if (!tbody.children.length || tbody.querySelector(".users-table-state")) {
+            setTableState(tbody, "Unable to connect to the server.", 7);
+        }
+        showConnectionError("products", () => loadProducts(page));
+    }
+}
+
+function createProductActionButton(label, variant, action, onClick) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "user-action-btn" + (variant ? " " + variant : "");
+    button.dataset.productAction = action;
+    button.textContent = label;
+    button.addEventListener("click", onClick);
+    return button;
+}
+
+let pendingProductAction = null;
+
+function confirmProductAction(product, action) {
+    pendingProductAction = { prodcode: product.prodcode, action };
+    const isRestore = action === "restore";
+    document.getElementById("productActionTitle").textContent = isRestore ? "Restore product?" : "Delete product?";
+    document.getElementById("productActionDescription").textContent = isRestore
+        ? `${product.prodcode} - ${product.description} will become Active again.`
+        : `${product.prodcode} - ${product.description} will be marked Inactive. You can restore it later.`;
+    document.getElementById("productActionMessage").textContent = "";
+    const confirmButton = document.getElementById("confirmProductActionBtn");
+    confirmButton.textContent = isRestore ? "Restore" : "Delete";
+    confirmButton.classList.toggle("restore", isRestore);
+    confirmButton.disabled = false;
+    document.getElementById("productActionModal").classList.remove("hidden");
+}
+
+function closeProductActionModal() {
+    pendingProductAction = null;
+    document.getElementById("productActionModal").classList.add("hidden");
+}
+
+async function submitProductAction() {
+    if (!pendingProductAction) return;
+    const { prodcode, action } = pendingProductAction;
+    const button = document.getElementById("confirmProductActionBtn");
+    button.disabled = true;
+    try {
+        const isRestore = action === "restore";
+        const endpoint = API + "/product/" + encodeURIComponent(prodcode) + (isRestore ? "/restore" : "");
+        const response = await fetch(endpoint, {
+            method: isRestore ? "POST" : "DELETE",
+            headers: customerHeaders()
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            document.getElementById("productActionMessage").textContent = data.error || "Unable to update product status.";
+            return;
+        }
+        closeProductActionModal();
+        await loadProducts(productPage);
+    } catch (error) {
+        console.error("Product status update error:", error);
+        document.getElementById("productActionMessage").textContent = "Unable to connect to the server.";
+    } finally {
+        button.disabled = false;
+    }
+}
+
+function openProductModal(product) {
+    const isEditing = Boolean(product);
+    if (!currentUserModules.has(2) ||
+        (isEditing ? !currentUserRights.has("product_edit") : !currentUserRights.has("product_add"))) return;
+    editingProdcode = isEditing ? product.prodcode : null;
+    document.getElementById("productForm").reset();
+    document.getElementById("productMessage").textContent = "";
+    document.getElementById("productModalTitle").textContent = isEditing ? "Edit Product" : "Add Product";
+    document.getElementById("productModalSubtitle").textContent = isEditing
+        ? "To edit product's details, fill out the following."
+        : "To add product, fill out the following.";
+    document.getElementById("productSubmitBtn").textContent = isEditing ? "Update edit" : "Save edit";
+    document.getElementById("productCode").readOnly = isEditing;
+    if (isEditing) {
+        document.getElementById("productCode").value = product.prodcode;
+        document.getElementById("productDescription").value = product.description || "";
+        document.getElementById("productUnit").value = product.unit || "";
+    }
+    document.getElementById("productModal").classList.remove("hidden");
+}
+
+function closeProductModal() {
+    document.getElementById("productModal").classList.add("hidden");
+    editingProdcode = null;
+}
+
+let activePriceProduct = null;
+let activePriceStatus = "active";
+let editingPriceDate = null;
+let priceHistoryRequest = 0;
+const priceCurrency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
+function openPriceHistory(product) {
+    const hasPriceAccess = currentUserModules.has(2) &&
+        (["admin", "superadmin"].includes(currentUserRole) ||
+        ["product_price_add", "product_price_edit", "product_price_delete"]
+            .some(right => currentUserRights.has(right)));
+    if (!hasPriceAccess || product.is_deleted) return;
+    activePriceProduct = product;
+    activePriceStatus = "active";
+    document.getElementById("priceHistoryTitle").textContent = "Price History";
+    document.getElementById("priceHistorySubtitle").textContent =
+        `${product.description} - Unit: ${product.unit}`;
+    closePriceEditor();
+    document.getElementById("priceHistoryMessage").textContent = "";
+    document.getElementById("priceHistoryModal").classList.remove("hidden");
+    loadPriceHistory();
+}
+
+function closePriceHistory() {
+    priceHistoryRequest += 1;
+    activePriceProduct = null;
+    closePriceEditor();
+    document.getElementById("priceHistoryModal").classList.add("hidden");
+}
+
+async function loadPriceHistory() {
+    if (!activePriceProduct) return;
+    const requestId = ++priceHistoryRequest;
+    const body = document.getElementById("priceHistoryBody");
+    const params = new URLSearchParams({ status: activePriceStatus });
+    document.getElementById("priceHistoryMessage").textContent = "";
+    body.replaceChildren();
+    const loadingRow = document.createElement("tr");
+    const loadingCell = document.createElement("td");
+    loadingCell.colSpan = 5;
+    loadingCell.className = "price-history-state";
+    loadingCell.textContent = "Loading price history...";
+    loadingRow.append(loadingCell);
+    body.append(loadingRow);
+    updatePriceActionVisibility();
+
+    try {
+        const response = await fetch(
+            API + "/product/" + encodeURIComponent(activePriceProduct.prodcode) + "/prices?" + params,
+            { headers: customerHeaders() }
+        );
+        const data = await response.json();
+        if (requestId !== priceHistoryRequest) return;
+        if (!response.ok) {
+            document.getElementById("priceHistoryMessage").textContent = data.error || "Unable to load price history.";
+            loadingCell.textContent = data.error || "Unable to load price history.";
+            return;
+        }
+
+        ["active", "inactive", "all"].forEach(status => {
+            const count = status === "all" ? data.counts.all : data.counts[status];
+            const button = document.querySelector(`[data-price-status="${status}"]`);
+            button.textContent = `${status.charAt(0).toUpperCase()}${status.slice(1)} (${count})`;
+            const isActive = activePriceStatus === status;
+            button.classList.toggle("active", isActive);
+            button.setAttribute("aria-pressed", String(isActive));
+        });
+        body.replaceChildren();
+        if (!data.rows.length) {
+            const row = document.createElement("tr");
+            const cell = document.createElement("td");
+            cell.colSpan = 5;
+            cell.className = "price-history-state";
+            cell.textContent = "No price records found.";
+            row.append(cell);
+            body.append(row);
+        } else {
+            body.replaceChildren(...data.rows.map(price => {
+                const row = document.createElement("tr");
+                const stamp = fmtStamp(price.stamp);
+                const actions = document.createElement("td");
+                actions.className = "price-history-actions";
+                if (price.is_deleted) {
+                    if (["admin", "superadmin"].includes(currentUserRole)) {
+                        actions.append(createPriceActionButton(
+                            "Restore",
+                            "restore",
+                            () => openPriceActionConfirmation(price, "restore")
+                        ));
+                    }
+                } else {
+                    if (currentUserRights.has("product_price_edit")) {
+                        actions.append(createPriceActionButton("Edit ✎", "edit", () => openPriceEditor(price)));
+                    }
+                    if (currentUserRights.has("product_price_delete")) {
+                        actions.append(createPriceActionButton("Delete", "delete", () => openPriceActionConfirmation(price, "delete")));
+                    }
+                }
+                row.append(
+                    createPriceCell(price.effdate),
+                    createPriceCell(priceCurrency.format(Number(price.unitprice))),
+                    createPriceStatusCell(price.is_deleted),
+                    createPriceCell(stamp, "price-history-stamp"),
+                    actions
+                );
+                return row;
+            }));
+        }
+        updatePriceActionVisibility();
+    } catch (error) {
+        if (requestId !== priceHistoryRequest) return;
+        console.error("Load price history error:", error);
+        body.replaceChildren();
+        const row = document.createElement("tr");
+        const cell = document.createElement("td");
+        cell.colSpan = 5;
+        cell.className = "price-history-state";
+        cell.textContent = "Unable to connect to the server.";
+        row.append(cell);
+        body.append(row);
+    }
+}
+
+function createPriceCell(value, className) {
+    const cell = document.createElement("td");
+    if (className) cell.className = className;
+    cell.textContent = value == null ? "" : value;
+    return cell;
+}
+
+function createPriceStatusCell(isDeleted) {
+    const cell = document.createElement("td");
+    const badge = document.createElement("span");
+    badge.className = "price-status-badge " + (isDeleted ? "inactive" : "active");
+    badge.textContent = isDeleted ? "Inactive" : "Active";
+    cell.append(badge);
+    return cell;
+}
+
+function createPriceActionButton(label, action, onClick) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "price-row-btn " + action;
+    button.textContent = label;
+    button.addEventListener("click", onClick);
+    return button;
+}
+
+function updatePriceActionVisibility() {
+    const rows = document.querySelectorAll("#priceHistoryBody .price-history-actions");
+    rows.forEach(cell => cell.classList.toggle("hidden", !cell.childElementCount));
+    document.getElementById("priceHistoryActionHeader").classList.toggle(
+        "hidden",
+        !Array.from(rows).some(cell => cell.childElementCount > 0)
+    );
+    document.getElementById("addPriceBtn").classList.toggle(
+        "hidden",
+        !currentUserModules.has(2) || !currentUserRights.has("product_price_add")
+    );
+}
+
+function openPriceEditor(price) {
+    if (!currentUserModules.has(2) ||
+        (price ? !currentUserRights.has("product_price_edit") : !currentUserRights.has("product_price_add"))) return;
+    if (!activePriceProduct) return;
+    editingPriceDate = price ? price.effdate : null;
+    document.getElementById("priceEditorTitle").textContent = price ? "Edit Price" : "Add Price";
+    document.getElementById("priceEditorSubtitle").textContent = price
+        ? "To edit price, update the following details."
+        : "To add price, fill out the following.";
+    document.getElementById("priceEditorForm").reset();
+    document.getElementById("priceProductCode").value = activePriceProduct.prodcode;
+    document.getElementById("priceEffectiveDate").value = price ? price.effdate : "";
+    document.getElementById("priceUnitPrice").value = price ? price.unitprice : "";
+    document.getElementById("priceEditorModal").classList.remove("hidden");
+    document.getElementById("priceEffectiveDate").focus();
+}
+
+function closePriceEditor() {
+    editingPriceDate = null;
+    document.getElementById("priceEditorModal").classList.add("hidden");
+    document.getElementById("priceEditorForm").reset();
+    document.getElementById("priceEditorMessage").textContent = "";
+}
+
+async function submitPriceEditor(event) {
+    event.preventDefault();
+    if (!activePriceProduct) return;
+    const saveButton = document.getElementById("savePriceBtn");
+    const isEditing = editingPriceDate !== null;
+    saveButton.disabled = true;
+    document.getElementById("priceEditorMessage").textContent = "";
+    try {
+        const path = API + "/product/" + encodeURIComponent(activePriceProduct.prodcode) + "/prices" +
+            (isEditing ? "/" + encodeURIComponent(editingPriceDate) : "");
+        const response = await fetch(path, {
+            method: isEditing ? "PUT" : "POST",
+            headers: customerHeaders(),
+            body: JSON.stringify({
+                effdate: document.getElementById("priceEffectiveDate").value,
+                unitprice: document.getElementById("priceUnitPrice").value
+            })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            document.getElementById("priceEditorMessage").textContent = data.error || "Unable to save price.";
+            return;
+        }
+        closePriceEditor();
+        await loadPriceHistory();
+        await loadProducts(productPage);
+    } catch (error) {
+        console.error("Save price error:", error);
+        document.getElementById("priceEditorMessage").textContent = "Unable to connect to the server.";
+    } finally {
+        saveButton.disabled = false;
+    }
+}
+
+let pendingPriceAction = null;
+
+function openPriceActionConfirmation(price, action) {
+    if (!currentUserModules.has(2) || !activePriceProduct) return;
+    if (action === "delete" && !currentUserRights.has("product_price_delete")) return;
+    if (action === "restore" && !["admin", "superadmin"].includes(currentUserRole)) return;
+    pendingPriceAction = { effdate: price.effdate, unitprice: price.unitprice, action };
+    const isRestore = action === "restore";
+    document.getElementById("priceActionTitle").textContent = isRestore ? "Restore price?" : "Delete price?";
+    document.getElementById("priceActionDescription").textContent = isRestore
+        ? `The ${priceCurrency.format(Number(price.unitprice))} price effective ${price.effdate} will be restored to this product's price history.`
+        : `The ${priceCurrency.format(Number(price.unitprice))} price effective ${price.effdate} will be removed from this product's price history.`;
+    document.getElementById("priceActionMessage").textContent = "";
+    const confirmButton = document.getElementById("confirmPriceActionBtn");
+    confirmButton.textContent = isRestore ? "Restore" : "Delete";
+    confirmButton.classList.toggle("restore", isRestore);
+    confirmButton.disabled = false;
+    document.getElementById("priceActionModal").classList.remove("hidden");
+}
+
+function closePriceActionConfirmation() {
+    pendingPriceAction = null;
+    document.getElementById("priceActionModal").classList.add("hidden");
+}
+
+async function submitPriceAction() {
+    if (!pendingPriceAction || !activePriceProduct) return;
+    const { effdate, action } = pendingPriceAction;
+    const confirmButton = document.getElementById("confirmPriceActionBtn");
+    confirmButton.disabled = true;
+    try {
+        const succeeded = await changePriceStatus(effdate, action);
+        if (succeeded) closePriceActionConfirmation();
+    } finally {
+        confirmButton.disabled = false;
+    }
+}
+
+async function changePriceStatus(effdate, action) {
+    if (!activePriceProduct) return;
+    const path = API + "/product/" + encodeURIComponent(activePriceProduct.prodcode) +
+        "/prices/" + encodeURIComponent(effdate) + (action === "restore" ? "/restore" : "");
+    try {
+        const response = await fetch(path, {
+            method: action === "restore" ? "POST" : "DELETE",
+            headers: customerHeaders()
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            document.getElementById("priceActionMessage").textContent = data.error || "Unable to update price.";
+            return false;
+        }
+        await loadPriceHistory();
+        await loadProducts(productPage);
+        return true;
+    } catch (error) {
+        console.error("Update price status error:", error);
+        document.getElementById("priceActionMessage").textContent = "Unable to connect to the server.";
+        return false;
+    }
+}
+
+document.getElementById("productForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const isEditing = Boolean(editingProdcode);
+    const submitButton = document.getElementById("productSubmitBtn");
+    submitButton.disabled = true;
+    try {
+        const response = await fetch(API + "/product" + (isEditing ? "/" + encodeURIComponent(editingProdcode) : ""), {
+            method: isEditing ? "PUT" : "POST",
+            headers: customerHeaders(),
+            body: JSON.stringify({
+                prodcode: document.getElementById("productCode").value.trim(),
+                description: document.getElementById("productDescription").value.trim(),
+                unit: document.getElementById("productUnit").value.trim()
+            })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            document.getElementById("productMessage").textContent = data.error || "Unable to save product.";
+            return;
+        }
+        closeProductModal();
+        if (!isEditing) {
+            document.getElementById("productSearch").value = "";
+            document.getElementById("productStatus").value = "active";
+            updateStatusFilter("productStatusFilter", "active");
+        }
+        await loadProducts(isEditing ? productPage : 1);
+    } catch (error) {
+        console.error("Save product error:", error);
+        document.getElementById("productMessage").textContent = "Unable to connect to the server.";
+    } finally {
+        submitButton.disabled = false;
+    }
+});
+
+function setProductEmptyState(isEmpty) {
+    document.getElementById("productsEmptyState").classList.toggle("hidden", !isEmpty);
+    document.getElementById("productsTableBody").closest("table").classList.toggle("hidden", isEmpty);
+    document.getElementById("productListToolbar").classList.toggle("hidden", isEmpty);
+}
+
+document.getElementById("productSearch").addEventListener("input", () => {
+    clearTimeout(productTimer);
+    productTimer = setTimeout(() => loadProducts(1), 300);
+});
+document.getElementById("productStatusFilter").addEventListener("click", event => {
+    const button = event.target.closest("[data-status]");
+    if (!button) return;
+    document.getElementById("productStatus").value = button.dataset.status;
+    updateStatusFilter("productStatusFilter", button.dataset.status);
+    clearTimeout(productTimer);
+    loadProducts(1);
+});
+document.getElementById("productPrev").addEventListener("click", () => loadProducts(productPage - 1));
+document.getElementById("productNext").addEventListener("click", () => loadProducts(productPage + 1));
+document.getElementById("productAddBtn").addEventListener("click", () => openProductModal());
+document.getElementById("productsAddFirstBtn").addEventListener("click", () => openProductModal());
+document.getElementById("closeProductBtn").addEventListener("click", closeProductModal);
+document.getElementById("productModal").addEventListener("click", event => {
+    if (event.target === document.getElementById("productModal")) closeProductModal();
+});
+document.getElementById("confirmProductActionBtn").addEventListener("click", submitProductAction);
+document.getElementById("cancelProductActionBtn").addEventListener("click", closeProductActionModal);
+document.getElementById("closeProductActionBtn").addEventListener("click", closeProductActionModal);
+document.getElementById("productActionModal").addEventListener("click", event => {
+    if (event.target === document.getElementById("productActionModal")) closeProductActionModal();
+});
+document.getElementById("closePriceHistoryBtn").addEventListener("click", closePriceHistory);
+document.getElementById("priceHistoryModal").addEventListener("click", event => {
+    if (event.target === document.getElementById("priceHistoryModal")) closePriceHistory();
+});
+document.querySelectorAll("[data-price-status]").forEach(button => button.addEventListener("click", () => {
+    activePriceStatus = button.dataset.priceStatus;
+    loadPriceHistory();
+}));
+document.getElementById("addPriceBtn").addEventListener("click", () => openPriceEditor());
+document.getElementById("closePriceEditorBtn").addEventListener("click", closePriceEditor);
+document.getElementById("priceEditorModal").addEventListener("click", event => {
+    if (event.target === document.getElementById("priceEditorModal")) closePriceEditor();
+});
+document.getElementById("priceEditorForm").addEventListener("submit", submitPriceEditor);
+document.getElementById("confirmPriceActionBtn").addEventListener("click", submitPriceAction);
+document.getElementById("cancelPriceActionBtn").addEventListener("click", closePriceActionConfirmation);
+document.getElementById("closePriceActionBtn").addEventListener("click", closePriceActionConfirmation);
+document.getElementById("priceActionModal").addEventListener("click", event => {
+    if (event.target === document.getElementById("priceActionModal")) closePriceActionConfirmation();
+});
+
+    // =====================================================================
+    // HUMAN RESOURCES: Employees / Jobs / Departments + Job History
+    // One config object (HR_TABS) drives all three tabs, so the table,
+    // add/edit form, delete/restore dialog and filters are written once.
+    // If your API uses different routes or field names, change them here.
+    // =====================================================================
+    const hrEl = id => document.getElementById(id);
+    const hrHasRight = right => currentUserModules.has(3) && currentUserRights.has(right);
+    const hrIsAdmin = () => ["admin", "superadmin"].includes(currentUserRole);
+    const hrDate = v => v ? String(v).slice(0, 10) : "";
+    const hrMoney = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" });
+    const hrEnc = encodeURIComponent;
+
+    const HR_TABS = {
+        employee: {
+            title: "Employees", name: "Employee", noun: "employee", endpoint: "/employee", key: "empno",
+            rights: { add: "hr_employee_add", edit: "hr_employee_edit", del: "hr_employee_delete" },
+            addLabel: "+ Add Employee", placeholder: "Search employee...",
+            addSub: "To add employee, fill out the following.", editSub: "To edit employee, fill out the following.",
+            saveLabel: "Save Employee", updateLabel: "Update edit",
+            cols: [
+                ["Emp No", "empno"], ["Last Name", "lastname"], ["First Name", "firstname"],
+                ["Gender", r => (r.gender || "").trim()],
+                ["Birth Date", r => hrDate(r.birthdate)],
+                ["Hire Date", r => hrDate(r.hiredate)],
+                ["Sep Date", r => hrDate(r.sepdate), "dash"]
+            ],
+            label: r => `${r.empno} · ${r.firstname || ""} ${r.lastname || ""}`.trim(),
+            fields: [
+                { name: "empno", label: "Employee Number", placeholder: "e.g. E0001", maxlength: 5, lock: true },
+                { name: "gender", label: "Gender", type: "select", placeholder: "Select gender", options: [["F", "Female"], ["M", "Male"]] },
+                { name: "firstname", label: "First Name", placeholder: "Enter first name" },
+                { name: "lastname", label: "Last Name", placeholder: "Enter last name" },
+                { name: "birthdate", label: "Birth Date", type: "date" },
+                { name: "hiredate", label: "Hire Date", type: "date" },
+                { name: "sepdate", label: "Separation Date", type: "date", optional: true, full: true }
+            ]
+        },
+        job: {
+            title: "Jobs", name: "Job", noun: "job", endpoint: "/job", key: "jobcode",
+            rights: { add: "hr_job_add", edit: "hr_job_edit", del: "hr_job_delete" },
+            addLabel: "+ Add Job", placeholder: "Search jobs...",
+            addSub: "To add job details, fill out the following.", editSub: "To edit job details, fill out the following.",
+            saveLabel: "Save", updateLabel: "Update Job",
+            cols: [["Job No", "jobcode"], ["Description", "jobdesc"]],
+            label: r => `${r.jobcode} · ${r.jobdesc || ""}`,
+            fields: [
+                { name: "jobcode", label: "Job Code", placeholder: "e.g. PRES", maxlength: 4, lock: true, full: true },
+                { name: "jobdesc", label: "Job Description", placeholder: "Enter job description", full: true }
+            ]
+        },
+        department: {
+            title: "Departments", name: "Department", noun: "department", endpoint: "/department", key: "deptcode",
+            rights: { add: "hr_department_add", edit: "hr_department_edit", del: "hr_department_delete" },
+            addLabel: "+ Add Department", placeholder: "Search departments...",
+            addSub: "To add department details, fill out the following.", editSub: "To edit department details, fill out the following.",
+            saveLabel: "Save", updateLabel: "Update Department",
+            cols: [["Dept No", "deptcode"], ["Description", "deptname"]],
+            label: r => `${r.deptcode} · ${r.deptname || ""}`,
+            fields: [
+                { name: "deptcode", label: "Department Code", placeholder: "e.g. ACT", maxlength: 3, lock: true, full: true },
+                { name: "deptname", label: "Department Description", placeholder: "Enter department description", maxlength: 20, full: true }
+            ]
+        }
+    };
+
+    let hrTab = "employee", hrPage = 1, hrTimer, hrRequest = 0;
+
+    function hrButton(label, action, onClick) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "user-action-btn";
+        b.dataset.hrAction = action;
+        b.textContent = label;
+        b.addEventListener("click", onClick);
+        return b;
+    }
+
+    function hrCell(col, row) {
+        const v = typeof col[1] === "function" ? col[1](row) : row[col[1]];
+        const td = document.createElement("td");
+        if (col[2] === "dash" && !v) {
+            const line = document.createElement("span");
+            line.className = "hr-dash";
+            td.append(line);
+        } else td.textContent = v == null ? "" : String(v).trim();
+        return td;
+    }
+
+    function hrRenderHead(cfg) {
+        const tr = document.createElement("tr");
+        const titles = [...cfg.cols.map(c => c[0]), "Status", "Stamp", "Actions"];
+        titles.forEach((title, i) => {
+            const th = document.createElement("th");
+            if (i === titles.length - 1) th.id = "hrActionHeader";
+            const s = document.createElement("span");
+            s.textContent = title;
+            th.append(s);
+            tr.append(th);
+        });
+        hrEl("hrTableHead").replaceChildren(tr);
+    }
+
+    async function loadHr(page) {
+        const cfg = HR_TABS[hrTab];
+        const requestNo = ++hrRequest;
+        const cacheKey = pageDataCacheKey("hr", page || 1);
+        pageDataCache.delete(cacheKey);
+        const tbody = hrEl("hrTableBody");
+        const colSpan = cfg.cols.length + 3;
+        hideConnectionError();
+        hrRenderHead(cfg);
+        hrEl("hrSectionTitle").textContent = cfg.title;
+        hrEl("hrSearch").placeholder = cfg.placeholder;
+        const addBtn = hrEl("hrAddBtn");
+        addBtn.textContent = cfg.addLabel;
+        addBtn.classList.toggle("hidden", !hrHasRight(cfg.rights.add));
+        const params = new URLSearchParams({
+            search: hrEl("hrSearch").value.trim(),
+            status: hrEl("hrStatus").value,
+            page: page || 1
+        });
+        if (!tbody.children.length) setTableState(tbody, "Loading...", colSpan);
+        try {
+            const res = await fetch(API + cfg.endpoint + "?" + params, { headers: customerHeaders() });
+            const data = await res.json();
+            if (requestNo !== hrRequest) return;
+            if (!res.ok) return setTableState(tbody, data.error || "Unable to load data.", colSpan);
+            updateStatusFilter("hrStatusFilter", params.get("status"), data.counts);
+            hrPage = data.page || 1;
+            const pages = Math.max(Math.ceil(data.total / (data.pageSize || data.total || 1)), 1);
+            if ((page || 1) > pages && data.total > 0) return loadHr(pages);
+            rememberPageData(cacheKey);
+            hrEl("hrPageInfo").textContent = `Page ${hrPage} of ${pages}`;
+            hrEl("hrPrev").disabled = hrPage <= 1;
+            hrEl("hrNext").disabled = hrPage >= pages;
+            hrEl("hrListToolbar").classList.toggle("hidden", pages <= 1);
+            if (!data.rows || !data.rows.length) {
+                return setTableState(tbody, "No records found.", colSpan);
+            }
+            let anyActions = false;
+            tbody.replaceChildren(...data.rows.map(r => {
+                const tr = document.createElement("tr");
+                tr.classList.toggle("inactive-row", Boolean(r.is_deleted));
+                cfg.cols.forEach(c => tr.append(hrCell(c, r)));
+                tr.append(statusCell(r.is_deleted ? "inactive" : "active"));
+                const stamp = createUserCell(fmtStamp(r.stamp), "hr-stamp");
+                tr.append(stamp);
+                const td = document.createElement("td");
+                td.className = "hr-action-cell";
+                const box = document.createElement("div");
+                box.className = "hr-actions";
+                if (r.is_deleted) {
+                    if (hrIsAdmin()) box.append(hrButton("Restore", "restore", () => hrConfirmEntity(cfg, r, true)));
+                } else {
+                    if (cfg === HR_TABS.employee && hrHasRight("hr_jobhist_view")) box.append(hrButton("History", "history", () => openJobHistory(r)));
+                    if (hrHasRight(cfg.rights.edit)) box.append(hrButton("Edit ✎", "edit", () => hrOpenEntityForm(cfg, r)));
+                    if (hrHasRight(cfg.rights.del)) box.append(hrButton("Delete", "delete", () => hrConfirmEntity(cfg, r, false)));
+                }
+                if (box.childElementCount) anyActions = true; else td.classList.add("hidden");
+                td.append(box);
+                tr.append(td);
+                return tr;
+            }));
+            hrEl("hrActionHeader").classList.toggle("hidden", !anyActions);
+        } catch (err) {
+            if (requestNo !== hrRequest) return;
+            console.error("Load HR error:", err);
+            if (!tbody.children.length || tbody.querySelector(".users-table-state")) {
+                setTableState(tbody, "Unable to connect to the server.", colSpan);
+            }
+            showConnectionError("human resources", () => loadHr(page));
+        }
+    }
+
+    // ---- Generic add/edit form (fields are built from the config) ----
+    let hrFormCtx = null;
+
+    function hrOpenForm(o) {
+        hrFormCtx = o.ctx;
+        hrEl("hrFormTitle").textContent = o.title;
+        hrEl("hrFormSubtitle").textContent = o.subtitle;
+        hrEl("hrFormSubmitBtn").textContent = o.submit;
+        hrEl("hrFormMessage").textContent = "";
+        hrEl("hrFormFields").replaceChildren(...o.fields.map(f => {
+            const group = document.createElement("div");
+            group.className = "form-group" + (f.full ? " full" : "");
+            const label = document.createElement("label");
+            label.htmlFor = "hrf_" + f.name;
+            label.textContent = f.label;
+            if (f.optional) {
+                const hint = document.createElement("small");
+                hint.textContent = " (optional)";
+                label.append(hint);
+            }
+            let input;
+            if (f.type === "select") {
+                input = document.createElement("select");
+                input.append(new Option(f.placeholder || "Select", ""));
+                (f.options || []).forEach(([v, t]) => input.append(new Option(t, v)));
+            } else {
+                input = document.createElement("input");
+                input.type = f.type || "text";
+                if (f.placeholder) input.placeholder = f.placeholder;
+                if (f.maxlength) input.maxLength = f.maxlength;
+                if (f.step) { input.step = f.step; input.min = f.min; }
+            }
+            input.id = "hrf_" + f.name;
+            input.name = f.name;
+            input.required = !f.optional;
+            const val = o.values[f.name];
+            if (val != null) input.value = f.type === "date" ? hrDate(val) : String(val).trim();
+            if (f.readonly || (f.lock && o.ctx.editing)) input.readOnly = true;
+            group.append(label, input);
+            return group;
+        }));
+        hrEl("hrFormModal").classList.remove("hidden");
+    }
+
+    function closeHrForm() {
+        hrFormCtx = null;
+        hrEl("hrFormModal").classList.add("hidden");
+    }
+
+    function hrOpenEntityForm(cfg, row) {
+        const editing = Boolean(row);
+        if (!hrHasRight(editing ? cfg.rights.edit : cfg.rights.add)) return;
+        hrOpenForm({
+            title: `${editing ? "Edit" : "Add"} ${cfg.name}`,
+            subtitle: editing ? cfg.editSub : cfg.addSub,
+            submit: editing ? cfg.updateLabel : cfg.saveLabel,
+            fields: cfg.fields,
+            values: row || {},
+            ctx: { kind: "entity", cfg, editing: editing ? row[cfg.key] : null }
+        });
+    }
+
+    hrEl("hrForm").addEventListener("submit", async e => {
+        e.preventDefault();
+        const ctx = hrFormCtx;
+        if (!ctx) return;
+        const body = {};
+        hrEl("hrFormFields").querySelectorAll("[name]").forEach(input => {
+            const value = input.value.trim();
+            body[input.name] = value === "" && !input.required ? null : value;
+        });
+        let url, after;
+        if (ctx.kind === "entity") {
+            url = API + ctx.cfg.endpoint + (ctx.editing ? "/" + hrEnc(ctx.editing) : "");
+            after = async () => {
+                if (!ctx.editing) {
+                    hrEl("hrSearch").value = "";
+                    hrEl("hrStatus").value = "active";
+                    updateStatusFilter("hrStatusFilter", "active");
+                }
+                await loadHr(ctx.editing ? hrPage : 1);
+            };
+        } else {
+            url = API + "/employee/" + hrEnc(ctx.empno) + "/jobhistory" + (ctx.editing ? "/" + hrEnc(ctx.editing) : "");
+            after = () => loadJobHistory();
+        }
+        const submit = hrEl("hrFormSubmitBtn");
+        submit.disabled = true;
+        try {
+            const res = await fetch(url, {
+                method: ctx.editing ? "PUT" : "POST",
+                headers: customerHeaders(),
+                body: JSON.stringify(body)
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                hrEl("hrFormMessage").textContent = data.error || "Unable to save.";
+                return;
+            }
+            closeHrForm();
+            await after();
+        } catch (err) {
+            console.error("Save HR error:", err);
+            hrEl("hrFormMessage").textContent = "Unable to connect to the server.";
+        } finally {
+            submit.disabled = false;
+        }
+    });
+
+    // ---- Generic delete / restore confirmation ----
+    let hrPendingAction = null;
+
+    function hrOpenConfirm(o) {
+        hrPendingAction = o;
+        hrEl("hrActionTitle").textContent = o.title;
+        hrEl("hrActionDescription").textContent = o.desc;
+        hrEl("hrActionMessage").textContent = "";
+        const btn = hrEl("confirmHrActionBtn");
+        btn.textContent = o.restore ? "Restore" : "Delete";
+        btn.classList.toggle("restore", o.restore);
+        btn.disabled = false;
+        hrEl("hrActionModal").classList.remove("hidden");
+    }
+
+    function closeHrConfirm() {
+        hrPendingAction = null;
+        hrEl("hrActionModal").classList.add("hidden");
+    }
+
+    async function submitHrConfirm() {
+        const o = hrPendingAction;
+        if (!o) return;
+        const btn = hrEl("confirmHrActionBtn");
+        btn.disabled = true;
+        try {
+            const res = await fetch(o.url, { method: o.restore ? "POST" : "DELETE", headers: customerHeaders() });
+            const data = await res.json();
+            if (!res.ok) {
+                hrEl("hrActionMessage").textContent = data.error || "Unable to update status.";
+                return;
+            }
+            closeHrConfirm();
+            await o.done();
+        } catch (err) {
+            console.error("HR status update error:", err);
+            hrEl("hrActionMessage").textContent = "Unable to connect to the server.";
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    function hrConfirmEntity(cfg, row, restore) {
+        hrOpenConfirm({
+            title: `${restore ? "Restore" : "Delete"} ${cfg.noun}?`,
+            desc: restore
+                ? `${cfg.label(row)} will become Active again.`
+                : `${cfg.label(row)} will be marked Inactive. You can restore it later.`,
+            restore,
+            url: API + cfg.endpoint + "/" + hrEnc(row[cfg.key]) + (restore ? "/restore" : ""),
+            done: () => loadHr(hrPage)
+        });
+    }
+
+    // ---- Job History (opened from the Employees tab "History" button) ----
+    let hjEmp = null, hjStatus = "active", hjRequest = 0;
+    const hjLookup = { jobs: [], depts: [], job: new Map(), dept: new Map() };
+
+    // Loads every active row of a paginated list (used to fill the Job / Department dropdowns)
+    async function hrFetchAll(endpoint) {
+        const rows = [];
+        let page = 1, total = Infinity;
+        while (rows.length < total && page <= 50) {
+            const res = await fetch(API + endpoint + "?" + new URLSearchParams({ status: "active", search: "", page }), { headers: customerHeaders() });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || "Unable to load list.");
+            if (!data.rows || !data.rows.length) break;
+            rows.push(...data.rows);
+            total = data.total == null ? rows.length : data.total;
+            page++;
+        }
+        return rows;
+    }
+
+    async function hrLoadLookups() {
+        try {
+            const [jobs, depts] = await Promise.all([hrFetchAll("/job"), hrFetchAll("/department")]);
+            hjLookup.jobs = jobs;
+            hjLookup.depts = depts;
+            hjLookup.job = new Map(jobs.map(j => [j.jobcode, j.jobdesc]));
+            hjLookup.dept = new Map(depts.map(d => [d.deptcode, d.deptname]));
+        } catch (err) {
+            console.error("Load HR lists error:", err);
+        }
+    }
+
+    function openJobHistory(emp) {
+        if (!hrHasRight("hr_jobhist_view") || emp.is_deleted) return;
+        hjEmp = emp;
+        hjStatus = "active";
+        hrEl("hrHistoryTitle").textContent = "Job History";
+        hrEl("hrHistorySubtitle").textContent = `${emp.firstname || ""} ${emp.lastname || ""} - ${emp.empno}`.trim();
+        hrEl("hrHistoryMessage").textContent = "";
+        hrEl("hrHistoryModal").classList.remove("hidden");
+        hrLoadLookups().then(loadJobHistory);
+        loadJobHistory();
+    }
+
+    function closeJobHistory() {
+        hjRequest += 1;
+        hjEmp = null;
+        hrEl("hrHistoryModal").classList.add("hidden");
+    }
+
+    function hjStateRow(body, text) {
+        const row = document.createElement("tr");
+        const cell = document.createElement("td");
+        cell.colSpan = 7;
+        cell.className = "price-history-state";
+        cell.textContent = text;
+        row.append(cell);
+        body.replaceChildren(row);
+    }
+
+    async function loadJobHistory() {
+        if (!hjEmp) return;
+        const requestId = ++hjRequest;
+        const body = hrEl("hrHistoryBody");
+        hrEl("hrHistoryMessage").textContent = "";
+        hrEl("hrHistoryAddBtn").classList.toggle("hidden", !hrHasRight("hr_jobhist_add"));
+        if (!body.children.length || body.querySelector(".price-history-state")) hjStateRow(body, "Loading job history...");
+        try {
+            const res = await fetch(
+                API + "/employee/" + hrEnc(hjEmp.empno) + "/jobhistory?" + new URLSearchParams({ status: hjStatus }),
+                { headers: customerHeaders() }
+            );
+            const data = await res.json();
+            if (requestId !== hjRequest) return;
+            if (!res.ok) {
+                hrEl("hrHistoryMessage").textContent = data.error || "Unable to load job history.";
+                hjStateRow(body, data.error || "Unable to load job history.");
+                return;
+            }
+            ["active", "inactive", "all"].forEach(status => {
+                const btn = document.querySelector(`[data-hist-status="${status}"]`);
+                const count = data.counts ? data.counts[status] : 0;
+                btn.textContent = `status[0].toUpperCase(){status.slice(1)} (${count})`;
+                btn.classList.toggle("active", hjStatus === status);
+            });
+            if (!data.rows || !data.rows.length) return hjStateRow(body, "No job history.");
+            let anyActions = false;
+            body.replaceChildren(...data.rows.map(h => {
+                const row = document.createElement("tr");
+                const effdate = hrDate(h.effdate);
+                const job = `${h.jobcode} - ${h.jobdesc || hjLookup.job.get(h.jobcode) || ""}`.replace(/ - $/, "");
+                const dept = `${h.deptcode} - ${h.deptname || hjLookup.dept.get(h.deptcode) || ""}`.replace(/ - $/, "");
+                const actions = document.createElement("td");
+                actions.className = "price-history-actions";
+                if (h.is_deleted) {
+                    if (hrIsAdmin()) actions.append(createPriceActionButton("Restore", "restore", () => hjConfirm(h, true)));
+                } else {
+                    if (hrHasRight("hr_jobhist_add")) actions.append(createPriceActionButton("Edit ✎", "edit", () => hjOpenForm(h)));
+                    if (hrHasRight("hr_jobhist_delete")) actions.append(createPriceActionButton("Delete", "delete", () => hjConfirm(h, false)));
+                }
+                if (actions.childElementCount) anyActions = true; else actions.classList.add("hidden");
+                row.append(
+                    createPriceCell(effdate),
+                    createPriceCell(job),
+                    createPriceCell(dept),
+                    createPriceCell(h.salary == null ? "" : hrMoney.format(Number(h.salary)), "hr-salary"),
+                    createPriceStatusCell(h.is_deleted),
+                    createPriceCell(fmtStamp(h.stamp), "price-history-stamp"),
+                    actions
+                );
+                return row;
+            }));
+            hrEl("hrHistoryActionHeader").classList.toggle("hidden", !anyActions);
+        } catch (err) {
+            if (requestId !== hjRequest) return;
+            console.error("Load job history error:", err);
+            hjStateRow(body, "Unable to connect to the server.");
+        }
+    }
+
+    function hjOpenForm(row) {
+        const editing = Boolean(row);
+        if (!hjEmp || !hrHasRight("hr_jobhist_add")) return;
+        const withCurrent = (list, codeKey, textKey, current) => {
+            const opts = list.map(x => [x[codeKey], `${x[codeKey]} - ${x[textKey]}`]);
+            if (current && !opts.some(o => o[0] === current)) opts.unshift([current, current]);
+            return opts;
+        };
+        hrOpenForm({
+            title: editing ? "Edit Job History" : "Add Job History",
+            subtitle: editing ? "To edit job history details, fill out the following." : "To add job history details, fill out the following.",
+            submit: editing ? "Update edit" : "Save",
+            fields: [
+                { name: "empno", label: "Employee Number", readonly: true, full: true },
+                { name: "effdate", label: "Effective Date", type: "date" },
+                { name: "salary", label: "Salary", type: "number", step: "0.01", min: "0.01", placeholder: "00,000.00" },
+                { name: "jobcode", label: "Job", type: "select", placeholder: "Select job", options: withCurrent(hjLookup.jobs, "jobcode", "jobdesc", row && row.jobcode) },
+                { name: "deptcode", label: "Department", type: "select", placeholder: "Select department", options: withCurrent(hjLookup.depts, "deptcode", "deptname", row && row.deptcode) }
+            ],
+            values: { ...(row || {}), empno: hjEmp.empno },
+            ctx: { kind: "jobhist", empno: hjEmp.empno, editing: editing ? hrDate(row.effdate) : null }
+        });
+    }
+
+    function hjConfirm(row, restore) {
+        hrOpenConfirm({
+            title: `${restore ? "Restore" : "Delete"} job history?`,
+            desc: restore ? "This job history will become Active again." : "This will be marked Inactive. You can restore it later.",
+            restore,
+            url: API + "/employee/" + hrEnc(hjEmp.empno) + "/jobhistory/" + hrEnc(hrDate(row.effdate)) + (restore ? "/restore" : ""),
+            done: () => loadJobHistory()
+        });
+    }
+
+    // ---- HR event wiring ----
+    hrEl("hrTabs").addEventListener("click", event => {
+        const btn = event.target.closest("[data-hr-tab]");
+        if (!btn || btn.dataset.hrTab === hrTab) return;
+        hrTab = btn.dataset.hrTab;
+        document.querySelectorAll("[data-hr-tab]").forEach(b => {
+            b.classList.toggle("active", b.dataset.hrTab === hrTab);
+            b.setAttribute("aria-selected", String(b.dataset.hrTab === hrTab));
+        });
+        hrEl("hrSearch").value = "";
+        hrEl("hrStatus").value = "active";
+        updateStatusFilter("hrStatusFilter", "active", { active: 0, inactive: 0, all: 0 });
+        hrEl("hrTableBody").replaceChildren();
+        clearTimeout(hrTimer);
+        loadHr(1);
+    });
+    hrEl("hrSearch").addEventListener("input", () => {
+        clearTimeout(hrTimer);
+        hrTimer = setTimeout(() => loadHr(1), 300);
+    });
+    hrEl("hrStatusFilter").addEventListener("click", event => {
+        const btn = event.target.closest("[data-status]");
+        if (!btn) return;
+        hrEl("hrStatus").value = btn.dataset.status;
+        updateStatusFilter("hrStatusFilter", btn.dataset.status);
+        clearTimeout(hrTimer);
+        loadHr(1);
+    });
+    hrEl("hrPrev").addEventListener("click", () => loadHr(hrPage - 1));
+    hrEl("hrNext").addEventListener("click", () => loadHr(hrPage + 1));
+    hrEl("hrAddBtn").addEventListener("click", () => hrOpenEntityForm(HR_TABS[hrTab]));
+
+    hrEl("closeHrFormBtn").addEventListener("click", closeHrForm);
+    hrEl("hrFormModal").addEventListener("click", e => { if (e.target === hrEl("hrFormModal")) closeHrForm(); });
+    hrEl("confirmHrActionBtn").addEventListener("click", submitHrConfirm);
+    hrEl("cancelHrActionBtn").addEventListener("click", closeHrConfirm);
+    hrEl("closeHrActionBtn").addEventListener("click", closeHrConfirm);
+    hrEl("hrActionModal").addEventListener("click", e => { if (e.target === hrEl("hrActionModal")) closeHrConfirm(); });
+    hrEl("closeHrHistoryBtn").addEventListener("click", closeJobHistory);
+    hrEl("hrHistoryModal").addEventListener("click", e => { if (e.target === hrEl("hrHistoryModal")) closeJobHistory(); });
+    hrEl("hrHistoryAddBtn").addEventListener("click", () => hjOpenForm());
+    document.querySelectorAll("[data-hist-status]").forEach(btn => btn.addEventListener("click", () => {
+        hjStatus = btn.dataset.histStatus;
+        loadJobHistory();
+    }));
 
     // USER MANAGEMENT: small UI helpers
 
@@ -357,8 +1899,32 @@ async function applyModuleAccess(role) {
 
       // Format a number as dollars, e.g. 1234 -> "$1,234"
       const doll = v => "$" + Number(v || 0).toLocaleString();
-    // Format a timestamp as a local date/time string (blank if missing)
-    const fmtStamp = v => v ? new Date(v).toLocaleString() : "";
+    function fmtStamp(value) {
+        const stamp = String(value || "").trim();
+        if (!stamp) return "";
+        const match = stamp.match(/^(ADD|EDIT|DELETE|RESTORE)\s+(.+?)\s+(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})\s+(AM|PM)$/i);
+        if (match) {
+            const [, action, actor, year, month, day, hour, minute, meridiem] = match;
+            const hour24 = Number(hour) % 12 + (meridiem.toUpperCase() === "PM" ? 12 : 0);
+            const date = new Date(`${year}-${month}-${day}T${String(hour24).padStart(2, "0")}:${minute}:00+08:00`);
+            if (!Number.isNaN(date.getTime())) {
+                const labels = { ADD: "CREATED", EDIT: "EDITED", DELETE: "DELETED", RESTORE: "RESTORED" };
+                const displayActor = ["authenticator", "service_role", "postgres"].includes(actor.toLowerCase())
+                    ? "system"
+                    : actor;
+                return `${labels[action.toUpperCase()]} ${displayActor}\n${date.toLocaleString()}`;
+            }
+        }
+
+        const labels = { ADD: "CREATED", EDIT: "EDITED", DELETE: "DELETED", RESTORE: "RESTORED" };
+        const action = stamp.match(/^(ADD|EDIT|DELETE|RESTORE)\s+/i);
+        if (action) {
+            const verb = labels[action[1].toUpperCase()];
+            return stamp.replace(/^(ADD|EDIT|DELETE|RESTORE)\s+/i, `${verb} `);
+        }
+        const date = new Date(stamp);
+        return Number.isNaN(date.getTime()) ? stamp : date.toLocaleString();
+    }
 
     // Build a <td> containing a colored status badge (active / inactive / blocked / pending)
     function statusCell(status) {
@@ -372,7 +1938,8 @@ async function applyModuleAccess(role) {
 }
 
 
-    // DATA TABLES (customers, products, sales, HR)
+    // DATA TABLES (customers, sales)
+    // (Human Resources has its own tabbed module above)
 
         const TABLE_PAGES = {
         customers: {
@@ -385,35 +1952,12 @@ async function applyModuleAccess(role) {
                 
             ]
         },
-        products: {
-            endpoint: "/product",
-            body: "productsTableBody",
-            cols: [
-                "prodcode", "description", "unit", ["price", doll],
-                p => statusCell(p.is_deleted ? "inactive" : "active"),
-                "stamp"
-            ]
-        },
-         sales: {
+        sales: {
             endpoint: "/sales",
             body: "salesTableBody",
             cols: [
                 "id", "salesdate", "custno", "empno",
                 s => statusCell(s.is_deleted ? "inactive" : "active"),
-                "stamp"
-            ]
-        },
-        hr: {
-            endpoint: "/employee",
-            body: "hrTableBody",
-            cols: [
-                "empno",
-                e => createUserCell(((e.firstname || "") + " " + (e.lastname || "")).trim()), // full name
-                e => createUserCell((e.gender || "").trim()),
-                "birthdate",
-                "hiredate",
-                "sepdate",
-                e => statusCell(e.is_deleted ? "inactive" : "active"),
                 "stamp"
             ]
         }
@@ -436,6 +1980,7 @@ async function applyModuleAccess(role) {
     async function loadTablePage(page) {
         const cfg = TABLE_PAGES[page];
         const tbody = document.getElementById(cfg.body);
+        setPageEmptyState(page, false);
         setTableState(tbody, "Loading...", cfg.cols.length);
         try {
             const res = await fetch(API + cfg.endpoint, {
@@ -449,6 +1994,11 @@ async function applyModuleAccess(role) {
             }
             tablePagesLoaded[page] = true;
             if (!data.rows || !data.rows.length) {
+                if (cfg.emptyState) {
+                    tbody.replaceChildren();
+                    setPageEmptyState(page, true);
+                    return;
+                }
                 setTableState(tbody, "No records found.", cfg.cols.length);
                 return;
             }
@@ -458,7 +2008,9 @@ async function applyModuleAccess(role) {
                 cfg.cols.forEach(col => {
                     if (typeof col === "function") { tr.append(col(item, index)); return; }
                     const [key, fmt] = Array.isArray(col) ? col : [col, null];
-                    tr.append(createUserCell(fmt ? fmt(item[key]) : item[key]));
+                    const value = item[key];
+                    const displayValue = fmt ? fmt(value) : key === "stamp" ? fmtStamp(value) : value;
+                    tr.append(createUserCell(displayValue, key === "stamp" ? "stamp-cell" : ""));
                 });
                 return tr;
             }));
@@ -467,6 +2019,13 @@ async function applyModuleAccess(role) {
             tablePagesLoaded[page] = false;
             setTableState(tbody, "Unable to connect to the server.", cfg.cols.length);
         }
+    }
+
+    function setPageEmptyState(page, isEmpty) {
+        const cfg = TABLE_PAGES[page];
+        if (!cfg.emptyState) return;
+        document.getElementById(cfg.emptyState).classList.toggle("hidden", !isEmpty);
+        document.getElementById(cfg.body).closest("table").classList.toggle("hidden", isEmpty);
     }
 
   
@@ -746,6 +2305,26 @@ async function applyModuleAccess(role) {
     // Clear all dashboard state (used on login and logout) so the next
     // user never sees leftover data; always returns to the dashboard home.
     function resetDashboardState() {
+    pageDataCache.clear();
+    customerLastRequestedAt = 0;
+    customerRequest += 1;
+    productRequest += 1;
+    hrRequest += 1;
+    customerPage = 1;
+    productPage = 1;
+    hrPage = 1;
+    customerEl("customersTableBody").replaceChildren();
+    document.getElementById("productsTableBody").replaceChildren();
+    document.getElementById("hrTableBody").replaceChildren();
+    document.getElementById("hrTableHead").replaceChildren();
+    setCustomerEmptyState(false);
+    setProductEmptyState(false);
+    document.getElementById("hrListToolbar").classList.add("hidden");
+    Object.keys(tablePagesLoaded).forEach(page => {
+        tablePagesLoaded[page] = false;
+        document.getElementById(TABLE_PAGES[page].body).replaceChildren();
+        setPageEmptyState(page, false);
+    });
     usersLoaded = false;
     usersById = new Map();
     usersTableBody.replaceChildren();
@@ -817,6 +2396,17 @@ async function applyModuleAccess(role) {
     // Collapse / expand the dashboard sidebar
     document.getElementById("sidebarToggleBtn").addEventListener("click", () => dashboardView.querySelector(".dash-sidebar").classList.toggle("collapsed"));
 
+    // On phones and tablets the sidebar slides over the page, so it starts closed
+    // and closes again after picking a page or tapping outside it
+    const smallScreen = window.matchMedia("(max-width: 900px)");
+    const dashSidebar = document.getElementById("dashSidebar");
+    const closeSidebarOnSmallScreen = () => { if (smallScreen.matches) dashSidebar.classList.add("collapsed"); };
+    closeSidebarOnSmallScreen();
+    // Resizing: close it when the screen becomes small, show it again on desktop
+    smallScreen.addEventListener("change", () => dashSidebar.classList.toggle("collapsed", smallScreen.matches));
+    dashSidebar.addEventListener("click", e => { if (e.target.closest("[data-dashboard-page]")) closeSidebarOnSmallScreen(); });
+    dashboardView.querySelector(".dash-content").addEventListener("click", closeSidebarOnSmallScreen);
+
     // Logout: tell the server, clear local session data and state, return to landing page
     document.getElementById("logoutBtn").addEventListener("click", async () => {
         const token = sessionStorage.getItem("access_token");
@@ -829,6 +2419,13 @@ async function applyModuleAccess(role) {
 
     // Sidebar buttons switch dashboard pages
     document.querySelectorAll("[data-dashboard-page]").forEach(b =>b.addEventListener("click", () => showDashboardPage(b.dataset.dashboardPage)));
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && !dashboardView.classList.contains("hidden") &&
+            !customerEl("customersView").classList.contains("hidden") &&
+            Date.now() - customerLastRequestedAt > 30000) {
+            loadCustomers(customerPage);
+        }
+    });
 
     // One delegated click handler for every action button in the users table
     usersTableBody.addEventListener("click", event => {
@@ -958,25 +2555,29 @@ async function applyModuleAccess(role) {
         if (input) input.addEventListener("input", () => clearFieldError(f.input, f.error));
     });
 
-    // Reset code input: digits only, max 8 characters
+    // Reset code input: digits only, max 6 characters
     document.getElementById("resetCode").addEventListener("input", e => {
-        e.target.value = e.target.value.replace(/\D/g, "").slice(0, 8);
+        e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6);
     });
 
     // "Resend" link: requests a new verification code (only valid during the verify step)
     document.getElementById("resendCodeLink").addEventListener("click", async e => {
         e.preventDefault();
         if (resetFlow !== "verify") return;
+        if (e.currentTarget.getAttribute("aria-disabled") === "true") return;
         const email = document.getElementById("resetEmail").value.trim();
         const resendLink = e.currentTarget;
         resendLink.textContent = "Sending...";
         resendLink.setAttribute("aria-disabled", "true");
         try {
             const r = await post("/request-password-reset", { email });
-            resetMessage.textContent = r.ok
-                ? (r.data.message || "A verification code has been sent.")
-                : (r.data.error || "Unable to resend the code.");
-            resetMessage.className = "form-message " + (r.ok ? "success" : "error");
+            if (!r.ok) {
+                resetMessage.textContent = r.data.error || "Unable to resend the code.";
+                resetMessage.className = "form-message error";
+            } else if (startResetCodeCountdown(r.data)) {
+                resetMessage.textContent = r.data.message || "A verification code has been sent.";
+                resetMessage.className = "form-message success";
+            }
         } catch (err) {
             console.error("Password reset code resend error:", err);
             resetMessage.textContent = "Unable to connect to the server.";
@@ -1032,7 +2633,7 @@ async function applyModuleAccess(role) {
                 return;
             }
 
-            navigateToDashboard(displayName(r.data.user), r.data.user.role);
+            await navigateToDashboard(displayName(r.data.user), r.data.user.role, r.data.user);
         } catch (err) {
             console.error("Login error:", err);
             msg.textContent = "Unable to connect to the server.";
@@ -1042,8 +2643,11 @@ async function applyModuleAccess(role) {
 
     // REGISTER FORM 
     const registerMessage = document.getElementById("registerMessage");
+    const resendRegistrationConfirmation = document.getElementById("resendRegistrationConfirmation");
+    const resendRegistrationMessage = document.getElementById("resendRegistrationMessage");
+    let pendingConfirmationEmail = "";
 
-    // Validates username, email, password and confirmation, then calls /register.
+    // Validates email, password and confirmation, then calls /register.
     // New accounts typically wait for admin approval before they can log in.
     document.getElementById("registerForm").addEventListener("submit", async e => {
         e.preventDefault();
@@ -1052,19 +2656,11 @@ async function applyModuleAccess(role) {
         registerMessage.textContent = "";
         registerMessage.className = "form-message";
 
-        const user = document.getElementById("registerUsername").value.trim();
         const email = document.getElementById("registerEmail").value.trim();
         const pwd = document.getElementById("registerPassword").value;
         const cpwd = document.getElementById("confirmPassword").value;
 
         let valid = true;
-
-        if (!user || user.length < 3) {
-            setFieldError("registerUsername", "registerUsernameError", "Min 3 characters required.");
-            valid = false;
-        } else {
-            setFieldValid("registerUsername", "registerUsernameError");
-        }
 
         if (!isValidEmail(email)) {
             setFieldError("registerEmail", "registerEmailError", "Enter a valid email.");
@@ -1090,16 +2686,22 @@ async function applyModuleAccess(role) {
         if (!valid) return;
 
         try {
-            const r = await post("/register", { username: user, email: email, password: pwd });
+            const r = await post("/register", { email: email, password: pwd });
 
             if (!r.ok) {
                 registerMessage.textContent = r.data.error || "Registration failed.";
                 registerMessage.className = "form-message error";
+                if (r.data.confirmationPending) {
+                    pendingConfirmationEmail = email;
+                    resendRegistrationConfirmation.classList.remove("hidden");
+                }
                 return;
             }
 
             registerMessage.textContent = r.data.message;
             registerMessage.className = "form-message success";
+            pendingConfirmationEmail = email;
+            resendRegistrationConfirmation.classList.remove("hidden");
             document.getElementById("registerForm").reset();
             clearErrors(registerFields);
 
@@ -1110,9 +2712,38 @@ async function applyModuleAccess(role) {
         }
     });
 
+    document.getElementById("registerEmail").addEventListener("input", () => {
+        if (pendingConfirmationEmail &&
+            document.getElementById("registerEmail").value.trim() !== pendingConfirmationEmail) {
+            pendingConfirmationEmail = "";
+            resendRegistrationConfirmation.classList.add("hidden");
+            resendRegistrationMessage.textContent = "";
+        }
+    });
+
+    document.getElementById("resendRegistrationConfirmationBtn").addEventListener("click", async event => {
+        if (!pendingConfirmationEmail) return;
+        const button = event.currentTarget;
+        button.disabled = true;
+        resendRegistrationMessage.textContent = "";
+        resendRegistrationMessage.className = "form-message";
+        try {
+            const r = await post("/resend-signup-confirmation", { email: pendingConfirmationEmail });
+            resendRegistrationMessage.textContent = r.data.message ||
+                (r.data.error || "Unable to resend the confirmation email.");
+            resendRegistrationMessage.className = "form-message " + (r.ok ? "success" : "error");
+        } catch (error) {
+            console.error("Signup confirmation resend error:", error);
+            resendRegistrationMessage.textContent = "Unable to connect to the server.";
+            resendRegistrationMessage.className = "form-message error";
+        } finally {
+            button.disabled = false;
+        }
+    });
+
     //  RESET / FIRST-LOGIN PASSWORD FORM 
     // One form, several steps, chosen by `resetFlow`:
-    //   "request"            -> send an 8-digit code to the email
+    //   "request"            -> send a 6-digit code to the email
     //   "verify"             -> check the code, receive a recovery token
     //   "recovery"           -> set a new password using that token
     //   first-login mode     -> set a new password using the normal access token
@@ -1139,6 +2770,7 @@ async function applyModuleAccess(role) {
                 }
 
                 showResetCode();
+                if (!startResetCodeCountdown(r.data)) return;
                 resetMessage.textContent = r.data.message || "A verification code has been sent.";
                 resetMessage.className = "form-message success";
             } catch (err) {
@@ -1153,14 +2785,27 @@ async function applyModuleAccess(role) {
         if (resetFlow === "verify") {
             const email = document.getElementById("resetEmail").value.trim();
             const code = document.getElementById("resetCode").value.trim();
-            if (!/^\d{8}$/.test(code)) {
-                setFieldError("resetCode", "resetCodeError", "Enter the eight-digit code from your email.");
+            if (!resetChallengeToken) {
+                resetMessage.textContent = "The verification code expired. Request a new code.";
+                resetMessage.className = "form-message error";
+                return;
+            }
+            if (!/^\d{6}$/.test(code)) {
+                setFieldError("resetCode", "resetCodeError", "Enter the six-digit code from your email.");
                 return;
             }
 
             try {
-                const r = await post("/verify-password-reset", { email, code });
+                const r = await post("/verify-password-reset", {
+                    email,
+                    code,
+                    reset_challenge: resetChallengeToken
+                });
                 if (!r.ok || !r.data.access_token) {
+                    if (r.status === 410) {
+                        expirePasswordResetCode();
+                        return;
+                    }
                     resetMessage.textContent = r.data.error || "The code could not be verified.";
                     resetMessage.className = "form-message error";
                     return;
@@ -1204,7 +2849,7 @@ async function applyModuleAccess(role) {
                 firstLoginMode = false;
                 resetFlow = "request";
                 const me = await fetchMe();
-                navigateToDashboard(me ? displayName(me) : "User", me ? me.role : "user");
+                await navigateToDashboard(me ? displayName(me) : "User", me ? me.role : "user", me);
                 return;
             }
 
@@ -1367,6 +3012,15 @@ async function applyModuleAccess(role) {
             .querySelectorAll("input[type=checkbox]")
             .forEach(cb => (cb.checked = on));
     });
+
+    grid.addEventListener("change", e => {
+        const rightCheckbox = e.target.closest('input[type="checkbox"][data-section]');
+        if (!rightCheckbox || !rightCheckbox.checked) return;
+        const moduleCheckbox = grid.querySelector(
+            `input.module-visible[data-module="${rightCheckbox.dataset.section}"]`
+        );
+        if (moduleCheckbox) moduleCheckbox.checked = true;
+    });
  
 
 // Collect checked rights as [{ module_id, right_id }] for saving.
@@ -1407,9 +3061,9 @@ function setModules(ids) {
 }
 
 // Tick the right checkboxes that match the user's saved permissions
-// (first clears everything, then checks by right_id)
+// (first clears individual rights, then checks by right_id)
 function setRights(permissions) {
-    grid.querySelectorAll('input[type="checkbox"]')
+    grid.querySelectorAll('input[type="checkbox"][data-section]')
         .forEach(cb => {
             cb.checked = false;
         });
@@ -1425,6 +3079,11 @@ function setRights(permissions) {
 
             cb.checked = rightId !== undefined &&
                 selectedRightIds.has(Number(rightId));
+            if (cb.checked) {
+                grid.querySelector(
+                    `input.module-visible[data-module="${cb.dataset.section}"]`
+                ).checked = true;
+            }
         });
 }
 
@@ -1498,8 +3157,8 @@ async function openRightsModal(userId, userName) {
         }
         // Ignore the result if the admin already opened a different user's modal
         if (currentUserId === userId) {
+            setModules(data.modules);
             setRights(data.permissions);
-            setModules(data.modules); 
         }
     } catch (error) {
         console.error("Load rights error:", error);
@@ -1539,7 +3198,8 @@ async function openRightsModal(userId, userName) {
     Authorization: "Bearer " + sessionStorage.getItem("access_token")
 },
                 body: JSON.stringify({
-    permissions: getRights()
+    permissions: getRights(),
+    modules: getModules()
 })
             });
             let data = {};
@@ -1549,6 +3209,9 @@ async function openRightsModal(userId, userName) {
                 return;
             }
             showMessage(data.message || "Rights saved.", false);
+            if (currentUserId === sessionStorage.getItem("user_id")) {
+                await applyModuleAccess();
+            }
             setTimeout(closeRightsModal, 700);
         } catch (err) {
             console.error("Save rights error:", err);
@@ -1570,7 +3233,7 @@ async function openRightsModal(userId, userName) {
             const me = await fetchMe();
             if (!me) { clearSession(); return; }
             if (me.must_change_password) { showFirstLoginPassword(); return; }
-            navigateToDashboard(displayName(me), me.role);
+            await navigateToDashboard(displayName(me), me.role, me);
         } catch (err) {
             console.error("Session restore failed:", err);
         }
