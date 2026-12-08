@@ -1358,8 +1358,8 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             ],
             label: r => `${r.empno} · ${r.firstname || ""} ${r.lastname || ""}`.trim(),
             fields: [
-                { name: "empno", label: "Employee Number", placeholder: "e.g. E0001", maxlength: 5, lock: true },
-                { name: "gender", label: "Gender", type: "select", placeholder: "Select gender", options: [["F", "Female"], ["M", "Male"]] },
+                { name: "empno", label: "Employee Number", placeholder: "e.g. 00001", maxlength: 5, lock: true },
+                { name: "gender", label: "Gender", type: "select", noPlaceholder: true, options: [["F", "Female"], ["M", "Male"]] },
                 { name: "firstname", label: "First Name", placeholder: "Enter first name" },
                 { name: "lastname", label: "Last Name", placeholder: "Enter last name" },
                 { name: "birthdate", label: "Birth Date", type: "date" },
@@ -1527,8 +1527,9 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             let input;
             if (f.type === "select") {
                 input = document.createElement("select");
-                input.append(new Option(f.placeholder || "Select", ""));
+                if (!f.noPlaceholder) input.append(new Option(f.placeholder || "Select", ""));
                 (f.options || []).forEach(([v, t]) => input.append(new Option(t, v)));
+                if (f.noPlaceholder) input.selectedIndex = -1;
             } else {
                 input = document.createElement("input");
                 input.type = f.type || "text";
