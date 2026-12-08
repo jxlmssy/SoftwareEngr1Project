@@ -1468,6 +1468,52 @@ app.put("/api/employee/:empno", requireAuth, requirePasswordSet, requireRight(3,
     res.json({ message: "Employee updated." });
 });
 
+app.delete("/api/employee/:empno", requireAuth, requirePasswordSet, requireRight(3, "hr_employee_delete"), async (req, res) => {
+    const empno = req.params.empno;
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+
+    const { data, error } = await admin.from("employee")
+        .update({ is_deleted: true })
+        .eq("empno", empno)
+        .eq("is_deleted", false)
+        .select("empno")
+        .maybeSingle();
+    if (error) {
+        console.error("Employee delete error:", error);
+        const relatedCount = String(error.message || "").match(/(\d+) active related record\(s\) still exist/);
+        if (relatedCount) {
+            return res.status(409).json({
+                error: `Cannot deactivate employee. ${relatedCount[1]} active job history or sales record(s) still exist.`
+            });
+        }
+        return res.status(500).json({ error: "Unable to deactivate employee." });
+    }
+    if (!data) return res.status(404).json({ error: "Active employee not found." });
+    res.json({ message: "Employee marked inactive." });
+});
+
+app.post("/api/employee/:empno/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+    const empno = req.params.empno;
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+
+    const { data, error } = await admin.from("employee")
+        .update({ is_deleted: false })
+        .eq("empno", empno)
+        .eq("is_deleted", true)
+        .select("empno")
+        .maybeSingle();
+    if (error) {
+        console.error("Employee restore error:", error);
+        return res.status(500).json({ error: "Unable to restore employee." });
+    }
+    if (!data) return res.status(404).json({ error: "Inactive employee not found." });
+    res.json({ message: "Employee restored." });
+});
+
 // Job list and CRUD. Jobs are soft-deleted because job history rows reference job codes.
 app.get("/api/job", requireAuth, requirePasswordSet, requireModule(3), async (req, res) => {
     const search = String(req.query.search || "").replace(/["\\%*]/g, "").trim().slice(0, 100);
