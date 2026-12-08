@@ -1,0 +1,3 @@
+ALTER TABLE jobhistory
+ADD CONSTRAINT uq_jobhistory_empno_effdate
+UNIQUE (empno, effdate);

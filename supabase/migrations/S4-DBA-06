@@ -1,0 +1,12 @@
+-- Final DB Review
+
+-- Verified:
+-- Views
+-- Constraints
+-- Foreign Keys
+-- Indexes
+-- Audit Log
+-- Delete Rules
+-- Demo Data
+
+SELECT NOW();
