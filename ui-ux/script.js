@@ -1773,8 +1773,9 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             ["active", "inactive", "all"].forEach(status => {
                 const btn = document.querySelector(`[data-hist-status="${status}"]`);
                 const count = data.counts ? data.counts[status] : 0;
-                btn.textContent = `status[0].toUpperCase(){status.slice(1)} (${count})`;
+                btn.textContent = `${status[0].toUpperCase()}${status.slice(1)} (${count})`;
                 btn.classList.toggle("active", hjStatus === status);
+                btn.setAttribute("aria-pressed", String(hjStatus === status));
             });
             if (!data.rows || !data.rows.length) return hjStateRow(body, "No job history.");
             let anyActions = false;
@@ -1822,7 +1823,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         hrOpenForm({
             title: editing ? "Edit Job History" : "Add Job History",
             subtitle: editing ? "To edit job history details, fill out the following." : "To add job history details, fill out the following.",
-            submit: editing ? "Update edit" : "Save",
+            submit: editing ? "Update" : "Save",
             fields: [
                 { name: "empno", label: "Employee Number", readonly: true, full: true },
                 { name: "effdate", label: "Effective Date", type: "date" },

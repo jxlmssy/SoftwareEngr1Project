@@ -613,10 +613,12 @@
             </div>
         </div>
         <p class="form-message error" id="hrHistoryMessage" role="alert"></p>
-        <div class="price-history-tabs" role="group" aria-label="Filter job history">
-            <button type="button" data-hist-status="active">Active (0)</button>
-            <button type="button" data-hist-status="inactive">Inactive (0)</button>
-            <button type="button" data-hist-status="all">All (0)</button>
+        <div class="price-history-tabs">
+            <div class="price-status-filter" role="group" aria-label="Filter job history">
+                <button type="button" class="active" data-hist-status="active" aria-pressed="true">Active (0)</button>
+                <button type="button" data-hist-status="inactive" aria-pressed="false">Inactive (0)</button>
+                <button type="button" data-hist-status="all" aria-pressed="false">All (0)</button>
+            </div>
             <button type="button" class="price-add-btn hidden" id="hrHistoryAddBtn">+ Add History</button>
         </div>
         <div class="price-history-table-wrap">

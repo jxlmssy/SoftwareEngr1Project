@@ -1536,6 +1536,209 @@ app.post("/api/employee/:empno/restore", requireAuth, requirePasswordSet, requir
     res.json({ message: "Employee restored." });
 });
 
+// Job history tracks promotions and transfers for an employee.
+app.get("/api/employee/:empno/jobhistory", requireAuth, requirePasswordSet, requireRight(3, "hr_jobhist_view"), async (req, res) => {
+    const empno = req.params.empno;
+    const status = String(req.query.status || "active");
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+    if (!["active", "inactive", "all"].includes(status)) {
+        return res.status(400).json({ error: "Status must be active, inactive, or all." });
+    }
+
+    const { data: employee, error: employeeError } = await admin.from("employee")
+        .select("empno")
+        .eq("empno", empno)
+        .eq("is_deleted", false)
+        .maybeSingle();
+    if (employeeError) {
+        console.error("Verify employee for job history error:", employeeError);
+        return res.status(500).json({ error: "Unable to verify employee." });
+    }
+    if (!employee) return res.status(404).json({ error: "Active employee not found." });
+
+    const countQuery = isDeleted => {
+        let query = admin.from("jobhistory")
+            .select("effdate", { count: "exact", head: true })
+            .eq("empno", empno);
+        if (isDeleted !== null) query = query.eq("is_deleted", isDeleted);
+        return query;
+    };
+    let rowsQuery = admin.from("jobhistory")
+        .select("empno, jobcode, effdate, salary, deptcode, is_deleted, stamp")
+        .eq("empno", empno)
+        .order("effdate", { ascending: false });
+    if (status === "active") rowsQuery = rowsQuery.eq("is_deleted", false);
+    if (status === "inactive") rowsQuery = rowsQuery.eq("is_deleted", true);
+
+    const [rowsResult, activeResult, inactiveResult, allResult] = await Promise.all([
+        rowsQuery,
+        countQuery(false),
+        countQuery(true),
+        countQuery(null)
+    ]);
+    const queryError = rowsResult.error || activeResult.error || inactiveResult.error || allResult.error;
+    if (queryError) {
+        console.error("Job history list error:", queryError);
+        return res.status(500).json({ error: "Unable to load job history." });
+    }
+    res.json({
+        rows: rowsResult.data || [],
+        counts: {
+            active: activeResult.count || 0,
+            inactive: inactiveResult.count || 0,
+            all: allResult.count || 0
+        }
+    });
+});
+
+const jobHistoryDetailsFrom = body => ({
+    effdate: body.effdate,
+    salary: parseUnitPrice(body.salary),
+    jobcode: text(body.jobcode).toUpperCase(),
+    deptcode: text(body.deptcode).toUpperCase()
+});
+
+async function validateJobHistoryDetails(empno, details, res) {
+    if (!isValidEffectiveDate(details.effdate) || details.salary === null || !details.jobcode || !details.deptcode) {
+        res.status(400).json({ error: "Enter a valid effective date, positive salary, job, and department." });
+        return false;
+    }
+
+    const { data: employee, error: employeeError } = await admin.from("employee")
+        .select("empno, hiredate")
+        .eq("empno", empno)
+        .eq("is_deleted", false)
+        .maybeSingle();
+    if (employeeError) {
+        console.error("Verify employee for job history save error:", employeeError);
+        res.status(500).json({ error: "Unable to verify employee." });
+        return false;
+    }
+    if (!employee) {
+        res.status(404).json({ error: "Active employee not found." });
+        return false;
+    }
+    if (details.effdate < employee.hiredate) {
+        res.status(400).json({ error: "Effective date cannot be earlier than the employee's hire date." });
+        return false;
+    }
+
+    const [jobResult, departmentResult] = await Promise.all([
+        admin.from("job").select("jobcode").eq("jobcode", details.jobcode).eq("is_deleted", false).maybeSingle(),
+        admin.from("department").select("deptcode").eq("deptcode", details.deptcode).eq("is_deleted", false).maybeSingle()
+    ]);
+    if (jobResult.error || departmentResult.error) {
+        console.error("Verify job history references error:", jobResult.error || departmentResult.error);
+        res.status(500).json({ error: "Unable to verify job and department." });
+        return false;
+    }
+    if (!jobResult.data || !departmentResult.data) {
+        res.status(400).json({ error: "Select an active job and department." });
+        return false;
+    }
+    return true;
+}
+
+app.post("/api/employee/:empno/jobhistory", requireAuth, requirePasswordSet, requireRight(3, "hr_jobhist_add"), async (req, res) => {
+    const empno = req.params.empno;
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+    const details = jobHistoryDetailsFrom(req.body || {});
+    if (!await validateJobHistoryDetails(empno, details, res)) return;
+
+    const { error } = await admin.from("jobhistory").insert({
+        empno,
+        ...details,
+        is_deleted: false
+    });
+    if (error) {
+        console.error("Job history add error:", error);
+        if (error.code === "23505") return res.status(409).json({ error: "A job history record already exists for that effective date." });
+        return res.status(400).json({ error: "Unable to add job history." });
+    }
+    res.status(201).json({ message: "Job history added." });
+});
+
+app.put("/api/employee/:empno/jobhistory/:effdate", requireAuth, requirePasswordSet, requireRight(3, "hr_jobhist_add"), async (req, res) => {
+    const empno = req.params.empno;
+    const oldEffdate = req.params.effdate;
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+    if (!isValidEffectiveDate(oldEffdate)) {
+        return res.status(400).json({ error: "Enter a valid effective date." });
+    }
+    const details = jobHistoryDetailsFrom(req.body || {});
+    if (!await validateJobHistoryDetails(empno, details, res)) return;
+
+    const { data, error } = await admin.from("jobhistory")
+        .update(details)
+        .eq("empno", empno)
+        .eq("effdate", oldEffdate)
+        .eq("is_deleted", false)
+        .select("effdate")
+        .maybeSingle();
+    if (error) {
+        console.error("Job history update error:", error);
+        if (error.code === "23505") return res.status(409).json({ error: "A job history record already exists for that effective date." });
+        return res.status(500).json({ error: "Unable to update job history." });
+    }
+    if (!data) return res.status(404).json({ error: "Active job history record not found." });
+    res.json({ message: "Job history updated." });
+});
+
+app.delete("/api/employee/:empno/jobhistory/:effdate", requireAuth, requirePasswordSet, requireRight(3, "hr_jobhist_delete"), async (req, res) => {
+    const empno = req.params.empno;
+    const effdate = req.params.effdate;
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+    if (!isValidEffectiveDate(effdate)) {
+        return res.status(400).json({ error: "Enter a valid effective date." });
+    }
+    const { data, error } = await admin.from("jobhistory")
+        .update({ is_deleted: true })
+        .eq("empno", empno)
+        .eq("effdate", effdate)
+        .eq("is_deleted", false)
+        .select("effdate")
+        .maybeSingle();
+    if (error) {
+        console.error("Job history delete error:", error);
+        return res.status(500).json({ error: "Unable to deactivate job history." });
+    }
+    if (!data) return res.status(404).json({ error: "Active job history record not found." });
+    res.json({ message: "Job history marked inactive." });
+});
+
+app.post("/api/employee/:empno/jobhistory/:effdate/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+    const empno = req.params.empno;
+    const effdate = req.params.effdate;
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+    if (!isValidEffectiveDate(effdate)) {
+        return res.status(400).json({ error: "Enter a valid effective date." });
+    }
+    const { data, error } = await admin.from("jobhistory")
+        .update({ is_deleted: false })
+        .eq("empno", empno)
+        .eq("effdate", effdate)
+        .eq("is_deleted", true)
+        .select("effdate")
+        .maybeSingle();
+    if (error) {
+        console.error("Job history restore error:", error);
+        if (error.code === "23505") return res.status(409).json({ error: "A job history record already exists for that effective date." });
+        return res.status(500).json({ error: "Unable to restore job history." });
+    }
+    if (!data) return res.status(404).json({ error: "Inactive job history record not found." });
+    res.json({ message: "Job history restored." });
+});
+
 // Job list and CRUD. Jobs are soft-deleted because job history rows reference job codes.
 app.get("/api/job", requireAuth, requirePasswordSet, requireModule(3), async (req, res) => {
     const search = String(req.query.search || "").replace(/["\\%*]/g, "").trim().slice(0, 100);
