@@ -31,9 +31,9 @@ To verify that the Product Management and Price History modules work correctly, 
 **Expected Result:**
 - The product list should display the available product codes, descriptions, units, and current prices correctly.
 
-**Actual Result:** Not yet tested.
+**Actual Result:** Product records were displayed successfully.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -53,10 +53,9 @@ To verify that the Product Management and Price History modules work correctly, 
 **Expected Result:**
 - The product should be successfully added and displayed in the product list.
 
-**Actual Result:** Not yet tested.
+**Actual Result:** A new product was successfully added and saved.
 
-**Status:** Not Run
-
+**Status:** Passed
 ---
 
 ### TC-03: Add a Product with Empty Required Fields
@@ -75,9 +74,9 @@ To verify that the Product Management and Price History modules work correctly, 
 **Expected Result:**
 - The system should prevent the product from being saved and display a validation message.
 
-**Actual Result:** Not yet tested.
+**Actual Result:** 	The system prevented saving the product when required fields were empty and displayed validation messages.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -97,9 +96,9 @@ To verify that the Product Management and Price History modules work correctly, 
 **Expected Result:**
 - The system should reject the duplicate product code and prevent the duplicate record from being added.
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The system prevented the creation of a product with an existing product code.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -116,9 +115,9 @@ To verify that the Product Management and Price History modules work correctly, 
 **Expected Result:**
 - The system should display the matching product record.
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The system successfully displayed the matching product based on the search input.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -138,9 +137,9 @@ To verify that the Product Management and Price History modules work correctly, 
 **Expected Result:**
 - The product details should be successfully updated and displayed in the product list.
 
-**Actual Result:** Not yet tested.
+**Actual Result:** Product details were successfully updated and saved.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -159,9 +158,9 @@ To verify that the Product Management and Price History modules work correctly, 
 - The product should no longer appear in the active product list.
 - Its related price history should remain available.
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The product was successfully marked as deleted.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -180,9 +179,9 @@ To verify that the Product Management and Price History modules work correctly, 
 - The product should return to the active product list.
 - Its existing product information and related price history should remain intact.
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The deleted product was successfully restored and became available again.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -200,9 +199,9 @@ To verify that the Product Management and Price History modules work correctly, 
 **Expected Result:**
 - The system should display the price records associated with the selected product, including their effective dates and unit prices.
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The product's price history records were displayed successfully.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -222,9 +221,9 @@ To verify that the Product Management and Price History modules work correctly, 
 **Expected Result:**
 - The new price record should be successfully saved and displayed in the product's price history.
 
-**Actual Result:** Not yet tested.
+**Actual Result:** A new price record was successfully added and saved.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -245,9 +244,9 @@ To verify that the Product Management and Price History modules work correctly, 
 **Expected Result:**
 - The system should prevent another active price record with the same product code and effective date from being added.
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The system prevented adding a duplicate active price record for the same product and effective date.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -269,9 +268,9 @@ To verify that the Product Management and Price History modules work correctly, 
 - The system should reject the negative price and display a validation message.
 - The invalid price record should not be saved.
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The system rejected the invalid price value and displayed a validation message.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -294,9 +293,9 @@ To verify that the Product Management and Price History modules work correctly, 
 - The unit price should be updated successfully.
 - The effective date should remain unchanged.
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The existing price record was successfully updated.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -318,9 +317,9 @@ To verify that the Product Management and Price History modules work correctly, 
 - An Admin or Superadmin should be able to restore it.
 - The restored price record should appear in the active price history again.
 
-**Actual Result:** Not yet tested.
+**Actual Result:** The price record was successfully deleted and restored.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -352,20 +351,20 @@ To verify that the Product Management and Price History modules work correctly, 
 
 | Test ID | Test Scenario | Status | Actual Result |
 |---|---|---|---|
-| TC-01 | View Product Records | Not Run | N/A |
-| TC-02 | Add a New Product | Not Run | N/A |
-| TC-03 | Empty Required Fields | Not Run | N/A |
-| TC-04 | Duplicate Product Code | Not Run | N/A |
-| TC-05 | Search for a Product | Not Run | N/A |
-| TC-06 | Edit Product Details | Not Run | N/A |
-| TC-07 | Delete a Product | Not Run | N/A |
-| TC-08 | Restore a Deleted Product | Not Run | N/A |
-| TC-09 | View Product Price History | Not Run | N/A |
-| TC-10 | Add a New Price Record | Not Run | N/A |
-| TC-11 | Duplicate Price Record | Not Run | N/A |
-| TC-12 | Invalid Price Value | Not Run | N/A |
-| TC-13 | Edit an Existing Price | Not Run | N/A |
-| TC-14 | Delete and Restore Price | Not Run | N/A |
+| TC-01 | View Product Records | Passed | Product records were displayed successfully. |
+| TC-02 | Add a New Product | Passed | A new product was successfully added and saved. |
+| TC-03 | Empty Required Fields | Passed | The system prevented saving the product when required fields were empty and displayed validation messages. |
+| TC-04 | Duplicate Product Code | Passed | The system prevented the creation of a product with an existing product code. |
+| TC-05 | Search for a Product | Passed | The system successfully displayed the matching product based on the search input. |
+| TC-06 | Edit Product Details | Passed | Product details were successfully updated and saved. |
+| TC-07 | Delete a Product | Passed | The product was successfully marked as deleted. |
+| TC-08 | Restore a Deleted Product | Passed | The deleted product was successfully restored and became available again. |
+| TC-09 | View Product Price History | Passed | The product's price history records were displayed successfully. |
+| TC-10 | Add a New Price Record | Passed | A new price record was successfully added and saved. |
+| TC-11 | Duplicate Price Record | Passed | The system prevented adding a duplicate active price record for the same product and effective date. |
+| TC-12 | Invalid Price Value | Passed | The system rejected the invalid price value and displayed a validation message. |
+| TC-13 | Edit an Existing Price | Passed | The existing price record was successfully updated. |
+| TC-14 | Delete and Restore Price | Passed | The price record was successfully deleted and restored. |
 | TC-15 | Verify Current Price | Not Run | N/A |
 
 ## 5. Bug Log
