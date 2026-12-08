@@ -136,6 +136,15 @@ To verify that the Employee Module works correctly, including viewing, adding, s
   4. Check the displayed information.
 - **Expected Result:** The system should display the selected employee's job history.
 
+### TC-13: Filter Employee List by Status
+
+- **Test Data:** Active and inactive employee records
+- **Steps:**
+  1. Open the Employee Module as Admin or Superadmin.
+  2. Select Active, Inactive, and All in turn.
+  3. Check that the employee rows and displayed counts update for each selection.
+- **Expected Result:** Each filter should show only records matching its status, and All should show both active and inactive records.
+
 ## 4. Test Execution Summary
 
 | Test ID | Test Scenario | Status | Actual Result |
@@ -152,6 +161,7 @@ To verify that the Employee Module works correctly, including viewing, adding, s
 | TC-10 | Restore Inactive Employee | Not Run | Not yet tested |
 | TC-11 | Employee Visibility by Role | Not Run | Not yet tested |
 | TC-12 | View Employee Job History | Not Run | Not yet tested |
+| TC-13 | Filter Employee List by Status | Not Run | Not yet tested |
 
 ## 5. Bug Log
 
