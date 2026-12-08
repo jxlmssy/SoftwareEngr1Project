@@ -75,3 +75,52 @@ Seen in the repo: DEV-07 and DEV-08 build on job history (DEV-06), which merged 
 
 Test results are also not finished: almost all HR test cases were still "Not Run" on Dec 8.
 
+## Part B: Retrospective
+
+### 6. What Went Well
+- All Sprint 2 carryover was finished before Sprint 3 started
+- The UI/UX Designer handed off every design on day 2, ahead of the Developer
+- The Developer finished 6 of 8 tasks by day 6, compared with 1 of 8 at the Sprint 2
+  mid-sprint check
+- The DB Admin finished the Sprint 3 tasks and all six Sprint 4 DB tasks
+- Tester and DB Admin PRs used Task IDs in their titles
+- The usability review was redone once the screens were built (#286)
+-
+
+### 7. What Did Not Go Well
+- Blocking DB tasks merged late again: DBA-01 was due day 2 and merged day 6
+- Work was merged in bursts: nothing from Dec 3 to Dec 5, then 16 tasks on Dec 7 and 8
+- Test cases were written but not run, so the HR module was not verified during the sprint
+- The first usability review happened before there were screens to review
+- Branch names, "branch update" PRs and Developer PR titles still do not follow the
+  agreed Task-ID rules
+- The Scrum Master documents were written late (SM-01 was due day 1)
+- Clean-up items from Sprint 1 are still open: `.env.example`, the duplicate DBA document,
+  and the empty `docs/sprint-1-review.md`
+
+
+### 8. What We Learned
+- Handing off designs early lets the Developer move quickly
+- Writing test cases is not the same as testing. Results need to be recorded as features
+  merge
+- Clean-up items that stay "small" for three sprints need an owner and a date
+
+### 9. Actions for Sprint 4
+
+| Action | Owner | Due |
+| --- | --- | --- |
+| Finish or carry over DEV-07 and DEV-08 at the top of the Sprint 4 backlog | Jasmine, Jixell | Sprint 4 day 1 |
+| Write Sprint 4 planning notes on day 1, with confirmed dates | Jixell | Sprint 4 day 1 |
+| Confirm the course end date and the final demo date | Jixell | Sprint 4 planning |
+| Hand off sales and report mockups by day 3 | Joanne | Sprint 4 day 3 |
+| Record Pass, Fail or Blocked within a day of each merge | Alexa | Ongoing |
+| Check the audit log records the real user (risk R4) | Chadwick, Jasmine | Sprint 4 day 2 |
+| Replace the shared Supabase secret key and redeploy | Jixell | Sprint 4 day 2 |
+| Add `.env.example`, delete `docs/docs/S1-DBA-04.md`, fill in `docs/sprint-1-review.md` | Jasmine, Chadwick, Jixell | Sprint 4 day 1 |
+| Use `feature/S4-XXX-00-name` branches and `[S4-XXX-00]` PR titles | Everyone | Every branch |
+| Update branches with `git pull origin main`, not a PR | Everyone | Ongoing |
+
+### 10. Velocity
+Sprint 1: 30 of 30. Sprint 2: 30 of 30 (including carryover). Sprint 3: [28] of 30. Sprint 4
+has 30 tasks with the 6 DB tasks already done, so 24 remain. The Developer's 8 tasks are the
+critical path; see the Sprint 4 risk register.
