@@ -1,0 +1,115 @@
+-- =====================================
+-- PRODUCT MASTER LIST
+-- =====================================
+
+SELECT
+    prodcode,
+    description,
+    unit
+FROM product
+WHERE is_deleted = false
+ORDER BY prodcode;
+
+
+-- =====================================
+-- ACTIVE EMPLOYEES
+-- =====================================
+
+SELECT
+    empno,
+    lastname,
+    firstname,
+    hiredate
+FROM employee
+WHERE is_deleted = false
+  AND sepdate IS NULL
+ORDER BY lastname, firstname;
+
+
+-- =====================================
+-- ALL EMPLOYEES
+-- =====================================
+
+SELECT
+    empno,
+    lastname,
+    firstname,
+    hiredate,
+    sepdate
+FROM employee
+WHERE is_deleted = false
+ORDER BY lastname, firstname;
+
+
+-- =====================================
+-- EMPLOYEE JOB HISTORY
+-- =====================================
+
+SELECT
+    e.empno,
+    e.lastname,
+    e.firstname,
+    jh.effdate,
+    j.jobdesc,
+    d.deptname,
+    jh.salary
+FROM employee e
+JOIN jobhistory jh
+    ON e.empno = jh.empno
+JOIN job j
+    ON jh.jobcode = j.jobcode
+JOIN department d
+    ON jh.deptcode = d.deptcode
+ORDER BY e.empno, jh.effdate;
+
+
+-- =====================================
+-- TOP CUSTOMERS (TOP 10)
+-- =====================================
+
+SELECT
+    c.custno,
+    c.custname,
+    COUNT(s.transno) AS total_sales
+FROM customer c
+JOIN sales s
+    ON c.custno = s.custno
+WHERE s.is_deleted = false
+GROUP BY c.custno, c.custname
+ORDER BY total_sales DESC
+LIMIT 10;
+
+
+-- =====================================
+-- TOP PRODUCTS (TOP 10)
+-- =====================================
+
+SELECT
+    p.prodcode,
+    p.description,
+    SUM(sd.quantity) AS total_quantity_sold
+FROM product p
+JOIN salesdetail sd
+    ON p.prodcode = sd.prodcode
+WHERE sd.is_deleted = false
+GROUP BY p.prodcode, p.description
+ORDER BY total_quantity_sold DESC
+LIMIT 10;
+
+
+-- =====================================
+-- TOP SALES
+-- DATE RANGE + TOP N
+-- Example: Top 10 sales for 2010
+-- =====================================
+
+SELECT
+    transno,
+    salesdate,
+    custno,
+    empno
+FROM sales
+WHERE salesdate BETWEEN '2010-01-01' AND '2010-12-31'
+  AND is_deleted = false
+ORDER BY salesdate DESC
+LIMIT 10;
