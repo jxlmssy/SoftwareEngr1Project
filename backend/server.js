@@ -1392,6 +1392,82 @@ app.get("/api/employee", requireAuth, requirePasswordSet, requireModule(3), asyn
     });
 });
 
+const employeeDetailsFrom = body => ({
+    lastname: text(body.lastname),
+    firstname: text(body.firstname),
+    gender: text(body.gender),
+    birthdate: text(body.birthdate),
+    hiredate: text(body.hiredate),
+    sepdate: text(body.sepdate) || null
+});
+
+const validateEmployeeDetails = employee => {
+    if (!employee.lastname || !employee.firstname || !employee.gender || !employee.birthdate || !employee.hiredate) {
+        return "Last name, first name, gender, birth date, and hire date are required.";
+    }
+    if (employee.lastname.length > 15 || employee.firstname.length > 15) {
+        return "First and last names must be 15 characters or fewer.";
+    }
+    if (!["M", "F"].includes(employee.gender)) {
+        return "Gender must be Male or Female.";
+    }
+    if (!isValidEffectiveDate(employee.birthdate) || !isValidEffectiveDate(employee.hiredate) ||
+        (employee.sepdate && !isValidEffectiveDate(employee.sepdate))) {
+        return "Enter valid birth, hire, and separation dates.";
+    }
+    return null;
+};
+
+app.post("/api/employee", requireAuth, requirePasswordSet, requireRight(3, "hr_employee_add"), async (req, res) => {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const empno = text(body.empno);
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+
+    const employee = employeeDetailsFrom(body);
+    const validationError = validateEmployeeDetails(employee);
+    if (validationError) return res.status(400).json({ error: validationError });
+
+    const { error } = await admin.from("employee").insert({
+        empno,
+        ...employee,
+        is_deleted: false
+    });
+    if (error) {
+        console.error("Employee add error:", error);
+        return res.status(error.code === "23505" ? 409 : 500).json({
+            error: error.code === "23505" ? "That employee number already exists." : "Unable to add employee."
+        });
+    }
+    res.status(201).json({ message: "Employee added." });
+});
+
+app.put("/api/employee/:empno", requireAuth, requirePasswordSet, requireRight(3, "hr_employee_edit"), async (req, res) => {
+    const empno = req.params.empno;
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const changes = employeeDetailsFrom(body);
+    const validationError = validateEmployeeDetails(changes);
+    if (validationError) return res.status(400).json({ error: validationError });
+
+    const { data, error } = await admin.from("employee")
+        .update(changes)
+        .eq("empno", empno)
+        .eq("is_deleted", false)
+        .select("empno")
+        .maybeSingle();
+    if (error) {
+        console.error("Employee update error:", error);
+        return res.status(500).json({ error: "Unable to update employee." });
+    }
+    if (!data) return res.status(404).json({ error: "Active employee not found." });
+    res.json({ message: "Employee updated." });
+});
+
 // Job list and CRUD. Jobs are soft-deleted because job history rows reference job codes.
 app.get("/api/job", requireAuth, requirePasswordSet, requireModule(3), async (req, res) => {
     const search = String(req.query.search || "").replace(/["\\%*]/g, "").trim().slice(0, 100);
