@@ -1,0 +1,5 @@
+CREATE INDEX idx_employee_lastname
+ON employee(lastname);
+
+CREATE INDEX idx_jobhistory_empno
+ON jobhistory(empno);
