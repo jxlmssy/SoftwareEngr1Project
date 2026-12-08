@@ -1340,6 +1340,58 @@ app.post("/api/customer/:custno/restore", requireAuth, requirePasswordSet, requi
     res.json({ message: "Customer restored." });
 });
 
+// Employee list supports search and soft-delete status filters.
+app.get("/api/employee", requireAuth, requirePasswordSet, requireModule(3), async (req, res) => {
+    const search = String(req.query.search || "").replace(/["\\%*]/g, "").trim().slice(0, 100);
+    const status = String(req.query.status || "active");
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const pageSize = 20;
+    const isAdmin = ["admin", "superadmin"].includes(req.profile.role);
+    if (!["active", "inactive", "all"].includes(status)) {
+        return res.status(400).json({ error: "Status must be active, inactive, or all." });
+    }
+
+    const applySearch = query => search
+        ? query.or(["empno", "firstname", "lastname"].map(column => `${column}.ilike."%${search}%"`).join(","))
+        : query;
+    const countQuery = isDeleted => {
+        let query = admin.from("employee").select("empno", { count: "exact", head: true });
+        if (!isAdmin || isDeleted === false) query = query.eq("is_deleted", false);
+        else if (isDeleted === true) query = query.eq("is_deleted", true);
+        return applySearch(query);
+    };
+
+    let rowsQuery = admin.from("employee")
+        .select("empno, lastname, firstname, gender, birthdate, hiredate, sepdate, is_deleted, stamp", { count: "exact" });
+    if (!isAdmin || status === "active") rowsQuery = rowsQuery.eq("is_deleted", false);
+    else if (status === "inactive") rowsQuery = rowsQuery.eq("is_deleted", true);
+    rowsQuery = applySearch(rowsQuery);
+
+    const from = (page - 1) * pageSize;
+    const [rowsResult, activeCount, inactiveCount, allCount] = await Promise.all([
+        rowsQuery.order("lastname").order("firstname").order("empno").range(from, from + pageSize - 1),
+        countQuery(false),
+        isAdmin ? countQuery(true) : Promise.resolve({ count: 0, error: null }),
+        countQuery(null)
+    ]);
+    const queryError = rowsResult.error || activeCount.error || inactiveCount.error || allCount.error;
+    if (queryError) {
+        console.error("Employee list error:", queryError);
+        return res.status(500).json({ error: "Unable to load employees." });
+    }
+    res.json({
+        rows: rowsResult.data || [],
+        total: rowsResult.count || 0,
+        counts: {
+            active: activeCount.count || 0,
+            inactive: inactiveCount.count || 0,
+            all: allCount.count || 0
+        },
+        page,
+        pageSize
+    });
+});
+
 // Job list and CRUD. Jobs are soft-deleted because job history rows reference job codes.
 app.get("/api/job", requireAuth, requirePasswordSet, requireModule(3), async (req, res) => {
     const search = String(req.query.search || "").replace(/["\\%*]/g, "").trim().slice(0, 100);
