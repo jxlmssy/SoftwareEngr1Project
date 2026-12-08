@@ -1,0 +1,45 @@
+INSERT INTO department
+(deptcode, deptname)
+VALUES
+('HRX', 'HR Demo Department');
+
+INSERT INTO job
+(jobcode, jobdesc)
+VALUES
+('HRX', 'HR Demo Job');
+
+INSERT INTO employee
+(
+    empno,
+    lastname,
+    firstname,
+    gender,
+    birthdate,
+    hiredate
+)
+VALUES
+(
+    '99999',
+    'Demo',
+    'Employee',
+    'M',
+    '1995-01-01',
+    CURRENT_DATE
+);
+
+INSERT INTO jobhistory
+(
+    empno,
+    jobcode,
+    effdate,
+    salary,
+    deptcode
+)
+VALUES
+(
+    '99999',
+    'HRX',
+    CURRENT_DATE,
+    25000,
+    'HRX'
+);
