@@ -1,0 +1,19 @@
+CREATE OR REPLACE VIEW payment_balance_view AS
+SELECT
+    s.transno,
+    COALESCE(SUM(sd.quantity * ph.unitprice), 0) AS sales_total,
+    COALESCE(SUM(p.amount), 0) AS payments_made,
+    COALESCE(SUM(sd.quantity * ph.unitprice), 0)
+      - COALESCE(SUM(p.amount), 0) AS balance
+FROM sales s
+LEFT JOIN salesdetail sd
+    ON s.transno = sd.transno
+LEFT JOIN pricehist ph
+    ON sd.prodcode = ph.prodcode
+    AND ph.is_deleted = false
+LEFT JOIN payment p
+    ON s.transno = p.transno
+    AND p.is_deleted = false
+WHERE s.is_deleted = false
+  AND sd.is_deleted = false
+GROUP BY s.transno;
