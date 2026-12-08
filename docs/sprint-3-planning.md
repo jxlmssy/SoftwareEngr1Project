@@ -66,3 +66,43 @@ the project board.
    need merged features (TST-02 to TST-04).
 6. **Usability review last:** S3-UIX-05 needs built screens.
 
+## 4. Status Snapshot (Dec 8, day 6)
+
+| Role | Done | Open |
+| --- | --- | --- |
+| Developer | 6 of 8 (DEV-01 to DEV-06) | DEV-07 profile with job timeline, DEV-08 View Job History right |
+| DB Admin | 6 of 6 | None (S4-DBA-01 to 06 also merged early) |
+| Tester | 6 of 6 (documents) | Most test results are still "Not Run" |
+| UI/UX Designer | 5 of 5 | None |
+| Scrum Master | 0 of 5 | All five (this document is S3-SM-01) |
+| **Team** | **23 of 30** | **7** |
+
+## 5. Board Setup
+- **Columns:** Backlog, In progress, In review, Merged.
+- **Every card** is an issue made from the Sprint task template, titled `[S3-XXX-00] name`.
+- **Branches and PRs** carry the Task ID, for example `feature/S3-DEV-07-employee-profile`.
+- **Moving a card:** to In review when the PR is opened, to Merged when it merges, and the
+  sprint sheet is updated the same day.
+
+## 6. Definition of Done
+As in `docs/team-agreement.md`: the PR is merged and reviewed by someone else, the work is
+tested, the Task ID is linked, and the sheet shows Merged with the PR link.
+
+## 7. Risks
+- **DEV-07 and DEV-08 are the last and largest Developer tasks**, and they depend on job
+  history (DEV-06), which only merged on Dec 8.
+- **Test results are not recorded yet**, so the HR module has not been verified end to end.
+- **Blocking DB tasks merged late again** (DBA-01 was due day 2 and merged day 6).
+- **Sprint 4 (Sales, Reports, Audit) is the largest sprint**, and the course end date is
+  still not confirmed.
+
+## 8. Commitments
+
+| Action | Owner | Due |
+| --- | --- | --- |
+| Finish DEV-07 employee profile with job timeline | Jasmine | Day 8 (Dec 10) |
+| Finish DEV-08 View Job History right for job history and salary | Jasmine | Day 9 (Dec 11) |
+| Run the HR test cases and record Pass, Fail or Blocked | Alexa | Day 9 (Dec 11) |
+| Review DEV-07 and DEV-08 against the hi-fi mockups | Joanne | Day 9 (Dec 11) |
+| Support DEV-07 with the employee and job history views | Chadwick | Day 8 (Dec 10) |
+| Mid-sprint check (S3-SM-03) | Jixell | Day 5 (Dec 7) |
