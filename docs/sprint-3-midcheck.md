@@ -47,3 +47,38 @@ Based on closed issues and merged PRs as of Dec 8. Each owner should confirm the
 | Alexa (TST) | Sprint 2 actual results, TST-01 to TST-06 documents | Record HR test results |  |
 | Joanne (UIX) | UIX-01 to UIX-05, revised usability review | Review DEV-07 against the mockups |  |
 
+## 4. Impediment Log
+| # | Blocker | Who is affected | Owner | Status | Action taken |
+| --- | --- | --- | --- | --- | --- |
+| 1 | DEV-07 and DEV-08 not started or only partly done; the server already checks the View Job History right on the job history route, but there is no profile or timeline screen | Whole team, Tester | Jasmine | Open | Build DEV-07 first, then finish DEV-08 for salary |
+| 2 | Blocking DB tasks merged late again (DBA-01 due day 2, merged day 6) | Developer | Chadwick | Resolved | All six S3 DBA tasks merged Dec 8; S4 DBA tasks already done |
+| 3 | HR test cases are written but almost all are "Not Run" (department/job 12, employee 14, job history 6, HR permission 15) | Tester, whole team | Alexa | Open | Run them now that DEV-01 to DEV-06 are merged |
+| 4 | Most merges came in two days (Dec 7: 6 tasks, Dec 8: 10 tasks); nothing closed Dec 3 to 5 | Whole team | Jixell | Open | Open a PR as soon as each task is done |
+| 5 | The first usability review (Dec 2) was done before the HR screens were built | UIX | Joanne | Resolved | Revised after the screens were built (#286) |
+| 6 | Developer PRs are titled `Feature/human resource` without a Task ID | SM, reviewers | Jasmine | Open | Put `[S3-DEV-00]` in PR titles |
+| 7 | Branches still not named with Task IDs; "branch update" PRs continue | Whole team | Everyone | Open | See `docs/sprint-2-carryover.md` items 4 and 5 |
+| 8 | `.env.example` missing, `docs/docs/S1-DBA-04.md` duplicate, `docs/sprint-1-review.md` empty | Setup, course review | Jasmine, Chadwick, Jixell | Open | Priorities 3 to 5 in `docs/sprint-2-carryover.md` |
+| 9 | Course end date and Sprint 4 dates are still not set | Whole team | Jixell | Open | Confirm with the instructor |
+| 10 | Scrum Master documents were late (SM-01 due day 1) | SM | Jixell | Resolved | SM-01 to SM-03 written Dec 8 |
+| 11 | [Blocker raised at the meeting] |  |  | | s |
+
+## 5. Risks to Sprint 3
+- **DEV-07 depends on DEV-06**, which only merged on Dec 8, leaving two days before DEV-07
+  is due (Dec 10).
+- **DEV-08 changes what users can see**, so it needs the HR permission tests (TST-04)
+  re-run after it merges.
+- **Without recorded results**, the sprint review cannot show the HR module as tested.
+
+## 6. Decisions and Actions
+| Action | Owner | Due |
+| --- | --- | --- |
+| Open the DEV-07 PR (employee profile with job timeline) | Jasmine | Dec 10 |
+| Open the DEV-08 PR (hide job history and salary without the right) | Jasmine | Dec 11 |
+| Record results for the department/job, employee and job history cases | Alexa | Dec 10 |
+| Re-run the HR permission cases after DEV-08 merges | Alexa | Dec 11 |
+| Check DEV-07 against the job timeline design | Joanne | Dec 11 |
+| Merge the Sprint 1 review and confirm the course end date | Jixell | Dec 9 |
+| Update the sprint sheet with Merged status and PR links | Each member | Same day as each merge |
+
+## 7. Next Check
+Sprint 3 review and retrospective (S3-SM-05): Dec 09, 2026
