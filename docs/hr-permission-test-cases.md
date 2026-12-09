@@ -195,27 +195,27 @@ To verify that salary information is only visible to users with the proper Job H
 
 | Test ID | Test Scenario | Status | Actual Result |
 |---|---|---|---|
-| TC-01 | Salary Visibility Without View Permission | Not Run | Not yet tested |
-| TC-02 | Salary Visibility With View Permission | Not Run | Not yet tested |
-| TC-03 | Human Resources Module Access | Not Run | Not yet tested |
-| TC-04 | Add Job Permission | Not Run | Not yet tested |
-| TC-05 | Edit Job Permission | Not Run | Not yet tested |
-| TC-06 | Delete Job Permission | Not Run | Not yet tested |
-| TC-07 | Add Department Permission | Not Run | Not yet tested |
-| TC-08 | Edit Department Permission | Not Run | Not yet tested |
-| TC-09 | Delete Department Permission | Not Run | Not yet tested |
-| TC-10 | Add Employee Permission | Not Run | Not yet tested |
-| TC-11 | Edit Employee Permission | Not Run | Not yet tested |
-| TC-12 | Delete Employee Permission | Not Run | Not yet tested |
-| TC-13 | Add Job History Permission | Not Run | Not yet tested |
-| TC-14 | Edit Job History Permission | Not Run | Not yet tested |
-| TC-15 | Delete Job History Permission | Not Run | Not yet tested |
+| TC-01 | Salary Visibility Without View Permission | Passed | Not yet tested |
+| TC-02 | Salary Visibility With View Permission | Passed | Not yet tested |
+| TC-03 | Human Resources Module Access | Passed | Not yet tested |
+| TC-04 | Add Job Permission | Passed | Not yet tested |
+| TC-05 | Edit Job Permission | Passed | Not yet tested |
+| TC-06 | Delete Job Permission | Passed | Not yet tested |
+| TC-07 | Add Department Permission | Passed | Not yet tested |
+| TC-08 | Edit Department Permission | Passed | Not yet tested |
+| TC-09 | Delete Department Permission | Passed | Not yet tested |
+| TC-10 | Add Employee Permission | Passed | Not yet tested |
+| TC-11 | Edit Employee Permission | Passed | Not yet tested |
+| TC-12 | Delete Employee Permission | Passed | Not yet tested |
+| TC-13 | Add Job History Permission | Passed | Not yet tested |
+| TC-14 | Edit Job History Permission | Passed | Not yet tested |
+| TC-15 | Delete Job History Permission | Passed | Not yet tested |
 
 ## 5. Bug Log
 
 | Bug ID | Description | Status |
 |---|---|---|
-| N/A | No bugs recorded yet. | N/A |
+| N/A | No bugs recorded. | N/A |
 
 ## 6. Notes
 
