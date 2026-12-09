@@ -98,3 +98,96 @@ All 30 tasks are closed. These pieces of work inside them are not finished:
   the task
 - A known risk needs an owner and a due date, or it carries from sprint to sprint
 - Finishing blocking work early (DB tasks, designs) made the last sprint much smoother
+
+## Part C: Project Report
+
+### 9. Project Summary
+HOPE, Inc. ERP is a web-based ERP system built over four sprints by a team of five. It has
+secure sign-in with approval, user management with per-action rights, and six modules:
+Customers, Products (with price history), Human Resources, Sales, Reports and Audit.
+
+- **Tech stack:** Node.js and Express backend, Supabase (PostgreSQL) database and auth, and an
+  HTML, CSS and JavaScript frontend. The site works on phones, tablets and laptops.
+- **Deployment:** Vercel, at https://tiramisuerp.vercel.app. The frontend is served as static
+  files and the Express API runs as a serverless function.
+- **Repository:** https://github.com/jxlmssy/SoftwareEngr1Project
+
+### 10. Team
+
+| Role | Member | Main areas |
+| --- | --- | --- |
+| Scrum Master | Jixell Massey Ogbinar | Sprint planning, boards, impediments, reviews and retrospectives, deployment setup |
+| Developer | Jasmine Mae Ferrer | Backend API, frontend screens and business logic for every module |
+| DB Admin | Chadwick Aaron Dela Cruz | Schema, migrations, views, constraints, audit triggers, demo data, backups |
+| Tester | Alexa Jane De Lima | Test plan, test cases, regression, bug reports and sign-off |
+| UI/UX Designer | Joanne Coree Corpus | Design system, wireframes, hi-fi mockups, handoff notes and usability reviews |
+
+### 11. What Each Sprint Delivered
+
+| Sprint | Module(s) | Main features | Tasks done |
+| --- | --- | --- | --- |
+| 1 | Authentication and user management | Register with approval, login and logout, password reset, user management, per-action rights dialog, main page by rights; repo setup, team agreement, design system | 30 of 30 |
+| 2 | Customer and Product | Customer and product lists with search and filter, create and edit, soft delete and restore, price history with effective dates, current price | 30 of 30 (7 Developer tasks finished Nov 29-30, just after the review) |
+| 3 | Human Resources | Departments, jobs, employees with search, soft delete and separation date, job history, employee profile with job timeline, View Job History right for salary | 30 of 30 (all closed by Dec 9) |
+| 4 | Sales, Reports and Audit | Sales with line items and price as of sale date, payments and balances, seven reports with PDF, audit log viewer | 30 of 30 |
+| **Total** | | | **120 of 120** |
+
+Outside the planned tasks, the team also deployed the site to Vercel and made it work on
+phones and tablets.
+
+### 12. Velocity and Metrics
+
+| Metric | Sprint 1 | Sprint 2 | Sprint 3 | Sprint 4 | Project |
+| --- | --- | --- | --- | --- | --- |
+| Tasks planned | 30 | 30 | 30 | 30 | 120 |
+| Tasks done | 30 | 30 | 30 | 30 | 120 |
+| Developer tasks done | 8 of 8 | 8 of 8 (7 of them in the last two days) | 8 of 8 | 8 of 8 (all on Dec 9) | 32 of 32 |
+
+- **Merged PRs:** 217 by the end of the project (first PR on Oct 4), including the two PRs for this report.
+- **Merged PRs per member:** Alexa 51, Joanne 46, Jixell 46, Jasmine 38, Chadwick 36.
+- **Every change went through a PR** after branch protection was turned on in Sprint 1.
+
+### 13. Process: How It Changed Over the Project
+
+| Area | Early in the project | By the end |
+| --- | --- | --- |
+| Main branch | Direct commits had to be reverted (PR #48) | Branch protection; every change through a reviewed PR |
+| Issues | Created before the template existed | Every task an issue from the Sprint task template, on a Sprint board |
+| Design handoff | Mockups arrived while features were being built | Sprint 3 designs all handed off on day 2 |
+| Database | Blocking DB tasks merged late (Sprints 2 and 3) | All Sprint 4 DB tasks done before the sprint started |
+| Testing | Test cases written, results often "Not Run" | Sprint 3 results recorded (#311 to #325); Sprint 4 cases written but not yet run |
+| Merging | Work merged in bursts on one or two days | Still in bursts: 26 Sprint 4 tasks merged on Dec 8 and 9 |
+
+### 14. Lessons Learned (whole project)
+- **Order matters.** Tasks that unblock other roles (DB views, designs) have to merge first.
+- **Small, frequent PRs** keep the burndown honest and make problems visible early.
+- **Writing test cases is not the same as testing.** Results need to be recorded as features
+  merge.
+- **Small clean-up items need an owner and a date**, or they stay open for several sprints.
+- **Task IDs in PR titles save time.** Without them, PRs have to be matched to issues and
+  boards by hand.
+
+### 15. Known Issues and Limitations
+| # | Issue | Impact | Status |
+| --- | --- | --- | --- |
+| 1 | Audit log may record the database login instead of the real user (`app.username` not set by the server) | Audit viewer shows the wrong user | Open |
+| 2 | Migration files after 003 have no `.sql` extension or numbered run order | Harder to rebuild the database | Open |
+| 3 | Sprint 4 test cases not run; final test sign-off is Pending | Bugs may not be found before the demo | Open |
+| 4 | `.env.example` missing; duplicate `docs/docs/S1-DBA-04.md` | Harder setup for a new developer | Open |
+| 5 | README lists Sprint 1 features only and has no deployment notes | Graders and new users miss most of the system | Open |
+
+### 16. Future Work
+- Fix the audit user so every audit row shows who made the change
+- Run the full regression and record results; add automated tests for the API
+- Number the migrations and add a one-command database rebuild
+- Update the README with all six modules, the migration order and the Vercel setup
+- Add dashboards and charts on top of the existing report queries
+
+## Part D: Final Actions
+
+| Action | Owner | Due |
+| --- | --- | --- |
+| Hand in peer evaluations (S4-SM-04) | Jixell | Dec 12, 2026 |
+| Take a final database backup | Chadwick | Dec 12, 2026 (before the demo) |
+| Make sure the live site stays up until grading ends | Jixell | Until grades are released |
+| Remove demo accounts or reset demo passwords after grading | Jixell | After grades are released |
