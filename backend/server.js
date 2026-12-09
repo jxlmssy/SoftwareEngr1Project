@@ -100,6 +100,12 @@ function requireAdmin(req, res, next) {
     if (!["admin", "superadmin"].includes(req.profile.role)) return res.status(403).json({ error: "Admins only." });
     next();
 }
+
+// Only superadmins may continue
+function requireSuperadmin(req, res, next) {
+    if (req.profile.role !== "superadmin") return res.status(403).json({ error: "Superadmins only." });
+    next();
+}
  
 // For routes with /:id. Loads the target user and makes sure the caller is
 // allowed to manage them: the target must exist and not be deleted, and only
@@ -569,6 +575,99 @@ app.get("/api/dashboard", requireAuth, requirePasswordSet, (req, res) => {
  
 // List all users. Joins app_users (role/status) with Supabase Auth data
 // Admins don't see superadmin accounts.
+// =====================================================================
+// AUDIT LOG (superadmin only)
+// audit_log rows are written by a database trigger on every insert/update.
+// Its record_key column is not filled in, so the key is rebuilt from the
+// row's stored values using each table's primary key columns.
+// =====================================================================
+
+const AUDIT_TABLE_KEYS = {
+    app_users: ["email"],
+    customer: ["custno"],
+    product: ["prodcode"],
+    pricehist: ["prodcode", "effdate"],
+    sales: ["transno"],
+    salesdetail: ["transno", "prodcode"],
+    payment: ["orno"],
+    employee: ["empno"],
+    jobhistory: ["empno", "effdate"],
+    job: ["jobcode"],
+    department: ["deptcode"]
+};
+const AUDIT_ACTIONS = ["ADD", "EDIT", "DELETE", "RESTORE"];
+// Bookkeeping fields that change on every write and add noise to the change list
+const AUDIT_HIDDEN_FIELDS = new Set(["stamp", "updated_at"]);
+
+function auditRecordKey(row) {
+    const values = row.new_values || row.old_values || {};
+    const keys = AUDIT_TABLE_KEYS[row.table_name];
+    if (keys && keys.every(key => values[key] != null)) return keys.map(key => values[key]).join(" / ");
+    return row.record_key && row.record_key !== "N/A" ? row.record_key : "";
+}
+
+// ADD lists the new values. Other actions list only the fields that changed.
+function auditChanges(row) {
+    const oldValues = row.old_values || {};
+    const newValues = row.new_values || {};
+    const fields = [...new Set([...Object.keys(oldValues), ...Object.keys(newValues)])]
+        .filter(field => !AUDIT_HIDDEN_FIELDS.has(field));
+    const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+    return fields
+        .filter(field => row.action === "ADD" ? newValues[field] != null : !same(oldValues[field], newValues[field]))
+        .map(field => ({ field, old: oldValues[field] ?? null, new: newValues[field] ?? null }));
+}
+
+// The date filters are calendar days in Manila time.
+const manilaDayStart = date => `${date}T00:00:00+08:00`;
+
+app.get("/api/admin/audit-log", requireAuth, requirePasswordSet, requireSuperadmin, async (req, res) => {
+    const table = String(req.query.table || "");
+    const action = String(req.query.action || "").toUpperCase();
+    const from = String(req.query.from || "");
+    const to = String(req.query.to || "");
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const pageSize = 25;
+    if (table && !AUDIT_TABLE_KEYS[table]) return res.status(400).json({ error: "Unknown table." });
+    if (action && !AUDIT_ACTIONS.includes(action)) return res.status(400).json({ error: "Unknown action." });
+    if ((from && !isValidEffectiveDate(from)) || (to && !isValidEffectiveDate(to))) {
+        return res.status(400).json({ error: "Enter valid dates." });
+    }
+    if (from && to && from > to) return res.status(400).json({ error: "The From date must be on or before the To date." });
+
+    let query = admin.from("audit_log")
+        .select("audit_id, table_name, action, record_key, old_values, new_values, action_by, action_at", { count: "exact" });
+    if (table) query = query.eq("table_name", table);
+    if (action) query = query.eq("action", action);
+    if (from) query = query.gte("action_at", manilaDayStart(from));
+    if (to) query = query.lt("action_at", manilaDayStart(addDays(to, 1)));
+
+    const start = (page - 1) * pageSize;
+    const { data, count, error } = await query
+        .order("action_at", { ascending: false })
+        .order("audit_id", { ascending: false })
+        .range(start, start + pageSize - 1);
+    if (error) {
+        console.error("Audit log error:", error);
+        return res.status(500).json({ error: "Unable to load the audit log." });
+    }
+    res.json({
+        rows: (data || []).map(row => ({
+            audit_id: row.audit_id,
+            table_name: row.table_name,
+            action: row.action,
+            record_key: auditRecordKey(row),
+            changes: auditChanges(row),
+            action_by: row.action_by,
+            action_at: row.action_at
+        })),
+        tables: Object.keys(AUDIT_TABLE_KEYS),
+        total: count || 0,
+        page,
+        pageSize
+    });
+});
+
 app.get("/api/admin/users", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
     const { data, error } = await admin
         .from("app_users")
