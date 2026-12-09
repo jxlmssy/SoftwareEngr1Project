@@ -956,8 +956,19 @@ app.get("/api/customer", requireAuth, requirePasswordSet, requireModule(1), asyn
         console.error("Customer list error:", error);
         return res.status(500).json({ error: "Unable to load customers." });
     }
+    // Balance owed per customer, only for users who can also see Sales
+    let rows = rowsResult.data || [];
+    if (allowedModules(req.user).includes(4)) {
+        try {
+            const balances = await customerBalances(rows.map(row => row.custno));
+            rows = rows.map(row => ({ ...row, balance: balances.get(row.custno) || 0 }));
+        } catch (balanceError) {
+            console.error("Customer balance error:", balanceError);
+            return res.status(500).json({ error: "Unable to load customer balances." });
+        }
+    }
     res.json({
-        rows: rowsResult.data,
+        rows,
         total: rowsResult.count,
         counts: {
             active: activeCount.count || 0,
@@ -1317,6 +1328,10 @@ app.get("/api/sales", requireAuth, requirePasswordSet, requireModule(4), async (
     if (!["active", "inactive", "all"].includes(status)) {
         return res.status(400).json({ error: "Status must be active, inactive, or all." });
     }
+    const payment = String(req.query.payment || "all");
+    if (!["all", ...PAYMENT_STATUSES].includes(payment)) {
+        return res.status(400).json({ error: "Payment must be all, unpaid, partial, overdue, paid, or overpaid." });
+    }
     const isAdmin = ["admin", "superadmin"].includes(req.profile.role);
 
     try {
@@ -1351,20 +1366,35 @@ app.get("/api/sales", requireAuth, requirePasswordSet, requireModule(4), async (
             applyFilters(admin.from("sales").select("transno", { count: "exact", head: true }), isDeleted);
 
         const from = (page - 1) * pageSize;
+        const statusFilter = status === "active" ? false : status === "inactive" ? true : null;
+        const saleColumns = "transno, salesdate, custno, empno, is_deleted, stamp";
         const [rowsResult, activeCount, inactiveCount, allCount] = await Promise.all([
-            applyFilters(
-                admin.from("sales").select("transno, salesdate, custno, empno, is_deleted, stamp", { count: "exact" }),
-                status === "active" ? false : status === "inactive" ? true : null
-            )
-                .order("transno", { ascending: false })
-                .range(from, from + pageSize - 1),
+            // With a payment filter, every matching sale is loaded (below) instead of one page
+            payment === "all"
+                ? applyFilters(admin.from("sales").select(saleColumns, { count: "exact" }), statusFilter)
+                    .order("transno", { ascending: false })
+                    .range(from, from + pageSize - 1)
+                : Promise.resolve({ data: null, count: 0, error: null }),
             countSales(false),
             isAdmin ? countSales(true) : Promise.resolve({ count: 0, error: null }),
             countSales(null)
         ]);
         const queryError = rowsResult.error || activeCount.error || inactiveCount.error || allCount.error;
         if (queryError) throw queryError;
-        const { data: rows, count } = rowsResult;
+        let { data: rows, count } = rowsResult;
+        let balances;
+
+        if (payment !== "all") {
+            // Payment status depends on totals and payments, so it is worked out for
+            // every matching sale and then paged here. Inactive sales have no
+            // payment status, so they never match a payment filter.
+            const matching = statusFilter === true ? [] : await fetchAllRows(() =>
+                applyFilters(admin.from("sales").select(saleColumns), false).order("transno", { ascending: false }));
+            balances = await saleBalances(matching);
+            const filtered = matching.filter(sale => balances.get(sale.transno).payment_status === payment);
+            count = filtered.length;
+            rows = filtered.slice(from, from + pageSize);
+        }
         const counts = {
             active: activeCount.count || 0,
             inactive: inactiveCount.count || 0,
@@ -1373,14 +1403,14 @@ app.get("/api/sales", requireAuth, requirePasswordSet, requireModule(4), async (
 
         const customerNos = [...new Set((rows || []).map(row => row.custno).filter(Boolean))];
         const employeeNos = [...new Set((rows || []).map(row => row.empno).filter(Boolean))];
-        const [customers, employees, saleTotals] = await Promise.all([
+        const [customers, employees, pageBalances] = await Promise.all([
             customerNos.length
                 ? admin.from("customer").select("custno, custname").in("custno", customerNos)
                 : Promise.resolve({ data: [], error: null }),
             employeeNos.length
                 ? admin.from("employee").select("empno, firstname, lastname").in("empno", employeeNos)
                 : Promise.resolve({ data: [], error: null }),
-            salesTotals(rows || [])
+            balances ? Promise.resolve(balances) : saleBalances(rows || [])
         ]);
         if (customers.error || employees.error) throw customers.error || employees.error;
 
@@ -1390,12 +1420,16 @@ app.get("/api/sales", requireAuth, requirePasswordSet, requireModule(4), async (
             `${employee.firstname || ""} ${employee.lastname || ""}`.trim()
         ]));
         res.json({
-            rows: (rows || []).map(row => ({
-                ...row,
-                customer_name: customerNames.get(row.custno) || row.custno || "",
-                salesperson_name: employeeNames.get(row.empno) || row.empno || "",
-                sale_total: saleTotals.get(row.transno) || 0
-            })),
+            rows: (rows || []).map(row => {
+                const { total, ...balance } = pageBalances.get(row.transno);
+                return {
+                    ...row,
+                    customer_name: customerNames.get(row.custno) || row.custno || "",
+                    salesperson_name: employeeNames.get(row.empno) || row.empno || "",
+                    sale_total: total,
+                    ...balance // paid, balance, due_date, payment_status, payment_note
+                };
+            }),
             total: count || 0,
             counts,
             page,
@@ -1618,6 +1652,116 @@ async function salesTotals(sales) {
     return totals;
 }
 
+// Returns Map(transno -> sum of active payments) for the given transaction numbers.
+async function paymentsPaid(transnos) {
+    const paid = new Map();
+    for (let i = 0; i < transnos.length; i += 200) {
+        const chunk = transnos.slice(i, i + 200);
+        const rows = await fetchAllRows(() => admin.from("payment")
+            .select("transno, orno, amount")
+            .in("transno", chunk)
+            .eq("is_deleted", false)
+            .order("transno").order("orno"));
+        for (const row of rows) paid.set(row.transno, (paid.get(row.transno) || 0) + Number(row.amount));
+    }
+    return paid;
+}
+
+// Payment terms: "45D" = due 45 days after the sale date; COD / Prepaid = due
+// on the sale date. Any other term has no due date, so it is never overdue.
+function paytermDays(payterm) {
+    const term = String(payterm || "").trim().toUpperCase();
+    const match = term.match(/^(\d{1,4})\s*D(AYS?)?$/);
+    if (match) return Number(match[1]);
+    if (["COD", "PREPAID", "CASH"].includes(term)) return 0;
+    return null;
+}
+
+// Whole days from date a to date b (both YYYY-MM-DD).
+const daysBetween = (a, b) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86400000);
+const addDays = (date, days) => new Date(Date.parse(date + "T00:00:00Z") + days * 86400000).toISOString().slice(0, 10);
+
+const PAYMENT_STATUSES = ["unpaid", "partial", "overdue", "paid", "overpaid"];
+
+// Balance = sale Total - sum of active payments. Status, in order of precedence:
+//   overpaid  balance < 0 (credit on account)
+//   paid      balance = 0
+//   overdue   balance > 0 and the due date has passed
+//   partial   balance > 0 and something has been paid
+//   unpaid    balance > 0 and nothing has been paid
+function describePayment({ total, paid, balance, dueDate, today }) {
+    if (balance < 0) return { payment_status: "overpaid", payment_note: "Credit on account" };
+    if (balance === 0) return { payment_status: "paid", payment_note: "" };
+    if (dueDate && today > dueDate) {
+        const days = daysBetween(dueDate, today);
+        // Long-overdue sales show the due date instead of a large day count
+        return {
+            payment_status: "overdue",
+            payment_note: days > 90 ? `Overdue since ${dueDate}` : `${days} day${days === 1 ? "" : "s"} overdue`
+        };
+    }
+    if (paid > 0) {
+        const percent = total > 0 ? Math.floor((paid / total) * 100) : 0;
+        return { payment_status: "partial", payment_note: `${percent}% paid` };
+    }
+    if (!dueDate) return { payment_status: "unpaid", payment_note: "" };
+    const days = daysBetween(today, dueDate);
+    return {
+        payment_status: "unpaid",
+        payment_note: days === 0 ? "Due today" : `Due in ${days} day${days === 1 ? "" : "s"}`
+    };
+}
+
+// Returns Map(transno -> { total, paid, balance, due_date, payment_status, payment_note })
+// for the given sales (each needs transno, salesdate and custno).
+async function saleBalances(sales) {
+    const transnos = sales.map(sale => sale.transno);
+    const custnos = [...new Set(sales.map(sale => sale.custno).filter(Boolean))];
+    const [totals, paid, customers] = await Promise.all([
+        salesTotals(sales),
+        paymentsPaid(transnos),
+        custnos.length
+            ? fetchAllRows(() => admin.from("customer").select("custno, payterm").in("custno", custnos).order("custno"))
+            : Promise.resolve([])
+    ]);
+    const termDays = new Map(customers.map(customer => [customer.custno, paytermDays(customer.payterm)]));
+    const today = manilaToday();
+    return new Map(sales.map(sale => {
+        const total = totals.get(sale.transno) || 0;
+        const paidAmount = roundMoney(paid.get(sale.transno) || 0);
+        const balance = roundMoney(total - paidAmount);
+        const days = termDays.get(sale.custno);
+        const dueDate = days == null || !sale.salesdate ? null : addDays(sale.salesdate, days);
+        return [sale.transno, {
+            total,
+            paid: paidAmount,
+            balance,
+            due_date: dueDate,
+            ...describePayment({ total, paid: paidAmount, balance, dueDate, today })
+        }];
+    }));
+}
+
+// Returns Map(custno -> balance): the sum of the balances of each customer's active sales.
+async function customerBalances(custnos) {
+    const balances = new Map(custnos.map(custno => [custno, 0]));
+    if (!custnos.length) return balances;
+    const sales = [];
+    for (let i = 0; i < custnos.length; i += 200) {
+        const chunk = custnos.slice(i, i + 200);
+        sales.push(...await fetchAllRows(() => admin.from("sales")
+            .select("transno, salesdate, custno")
+            .in("custno", chunk)
+            .eq("is_deleted", false)
+            .order("transno")));
+    }
+    const bySale = await saleBalances(sales);
+    for (const sale of sales) {
+        balances.set(sale.custno, roundMoney(balances.get(sale.custno) + bySale.get(sale.transno).balance));
+    }
+    return balances;
+}
+
 app.get("/api/sales/:transno/details", requireAuth, requirePasswordSet, requireRight(4, "sales_detail_view"), async (req, res) => {
     const status = String(req.query.status || "active");
     if (!["active", "inactive", "all"].includes(status)) {
@@ -1683,6 +1827,47 @@ app.get("/api/sales/:transno/details", requireAuth, requirePasswordSet, requireR
     } catch (error) {
         console.error("Sale details error:", error);
         res.status(500).json({ error: "Unable to load sale details." });
+    }
+});
+
+// Payment Details: a sale's payments (status filter) with Total, Paid and
+// Balance. Inactive payments are listed under Inactive/All but never counted.
+app.get("/api/sales/:transno/payments", requireAuth, requirePasswordSet, requireModule(4), async (req, res) => {
+    const status = String(req.query.status || "active");
+    if (!["active", "inactive", "all"].includes(status)) {
+        return res.status(400).json({ error: "Status must be active, inactive, or all." });
+    }
+    try {
+        const sale = await loadSaleForDetails(req.params.transno, res);
+        if (!sale) return;
+        const [payments, customer, balances] = await Promise.all([
+            fetchAllRows(() => admin.from("payment")
+                .select("orno, paydate, amount, is_deleted, stamp")
+                .eq("transno", sale.transno)
+                .order("paydate", { ascending: false })
+                .order("orno", { ascending: false })),
+            admin.from("customer").select("custname").eq("custno", sale.custno).maybeSingle(),
+            saleBalances([sale])
+        ]);
+        if (customer.error) throw customer.error;
+
+        const all = payments.map(payment => ({ ...payment, amount: Number(payment.amount) }));
+        const active = all.filter(payment => !payment.is_deleted);
+        res.json({
+            sale: {
+                transno: sale.transno,
+                salesdate: sale.salesdate,
+                custno: sale.custno,
+                customer_name: customer.data ? customer.data.custname : "",
+                is_deleted: sale.is_deleted
+            },
+            rows: status === "all" ? all : all.filter(payment => payment.is_deleted === (status === "inactive")),
+            counts: { active: active.length, inactive: all.length - active.length, all: all.length },
+            ...balances.get(sale.transno)
+        });
+    } catch (error) {
+        console.error("Sale payments error:", error);
+        res.status(500).json({ error: "Unable to load payments." });
     }
 });
 
