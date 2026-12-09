@@ -355,6 +355,7 @@ async function applyModuleAccess(userDetails) {
     if (!document.getElementById("hrView").classList.contains("hidden")) {
         loadHr(hrPage);
     }
+    refreshDashboardHome();
     return allowed.has(1);
 }
 
@@ -517,6 +518,7 @@ function updateProductActionVisibility() {
         document.querySelector(".dash-page-title").textContent = PAGES[page].title;
         document.querySelectorAll("[data-dashboard-page]").forEach(b =>
             b.classList.toggle("active", b.dataset.dashboardPage === page));
+        if (page === "dashboard") loadDashboardSummary();
         if (page === "users" && !usersLoaded) loadUsers();
         if (page === "products") {
             if (!hasFreshPageData("products", 1)) loadProducts(1);
@@ -592,7 +594,7 @@ function updateStatusFilter(filterId, status, counts) {
     });
 }
 
-const customerColumnCount = () => currentUserModules.has(4) ? 8 : 7;
+const customerColumnCount = () => 7;
 
 async function loadCustomers(page) {
     const requestNo = ++customerRequest;
@@ -632,9 +634,6 @@ async function loadCustomers(page) {
             return setTableState(tbody, "No records found.", customerColumnCount());
         }
 
-        // The server only sends balances to users who can also see Sales
-        const showBalance = data.rows.some(c => c.balance !== undefined);
-        customerEl("customerBalanceHeader").classList.toggle("hidden", !showBalance);
         tbody.replaceChildren(...data.rows.map(c => {
             const tr = document.createElement("tr");
             tr.classList.toggle("inactive-row", Boolean(c.is_deleted));
@@ -655,11 +654,7 @@ async function loadCustomers(page) {
             if (!action.childElementCount) action.classList.add("hidden");
             tr.append(
                 createUserCell(c.custno), createUserCell(c.custname),
-                createUserCell(c.address), createUserCell(c.payterm));
-            if (showBalance) {
-                tr.append(createUserCell(formatMoney(c.balance || 0), c.balance > 0 ? "balance-due" : ""));
-            }
-            tr.append(
+                createUserCell(c.address), createUserCell(c.payterm),
                 statusCell(c.is_deleted ? "inactive" : "active"),
                 createUserCell(fmtStamp(c.stamp),
                     `stamp-cell${c.is_deleted ? " inactive-stamp-cell" : ""}`), action
@@ -2848,6 +2843,10 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     // Balance = sale Total - sum of active payments. PAID when nothing is owed.
     // =====================================================================
     let activePaymentSale = null;
+    let paymentSaleInfo = null; // { transno, balance, next_orno, is_deleted } from the last load
+
+    // Recording payments uses the "Edit Sale" right (there are no separate payment rights)
+    const canRecordPayment = sale => Boolean(sale) && !sale.is_deleted && hasSalesRight("sales_edit");
     let activePaymentStatus = "active";
     let salePaymentsRequest = 0;
 
@@ -2868,6 +2867,8 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         ["salePaymentsTotal", "salePaymentsPaid", "salePaymentsBalance"].forEach(id =>
             document.getElementById(id).textContent = formatMoney(0));
         document.getElementById("salePaymentsBadge").classList.add("hidden");
+        paymentSaleInfo = null;
+        document.getElementById("addPaymentBtn").classList.add("hidden");
         document.getElementById("salePaymentsModal").classList.remove("hidden");
         loadSalePayments();
     }
@@ -2875,7 +2876,92 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     function closeSalePayments() {
         salePaymentsRequest += 1;
         activePaymentSale = null;
+        paymentSaleInfo = null;
+        closePaymentForm();
         document.getElementById("salePaymentsModal").classList.add("hidden");
+    }
+
+    // ----- Add Payment -----
+
+    function openPaymentForm() {
+        if (!canRecordPayment(paymentSaleInfo)) return;
+        const fullyPaid = paymentSaleInfo.balance <= 0;
+        document.getElementById("paymentForm").reset();
+        document.getElementById("paymentFormMessage").textContent = "";
+        document.getElementById("paymentTransNo").value = paymentSaleInfo.transno;
+        document.getElementById("paymentOrNo").value = paymentSaleInfo.next_orno;
+        document.getElementById("paymentDate").value = manilaTodayValue();
+        document.getElementById("paymentDate").max = manilaTodayValue();
+        const amount = document.getElementById("paymentAmount");
+        amount.max = fullyPaid ? "" : paymentSaleInfo.balance.toFixed(2);
+        document.getElementById("paymentBalanceHint").textContent = fullyPaid
+            ? "" : `Remaining balance: ${formatMoney(paymentSaleInfo.balance)}`;
+        // A fully paid sale shows the notice and cannot take a new payment
+        document.getElementById("paymentFullyPaid").classList.toggle("hidden", !fullyPaid);
+        ["paymentOrNo", "paymentDate", "paymentAmount"].forEach(id =>
+            document.getElementById(id).disabled = fullyPaid);
+        document.getElementById("savePaymentBtn").disabled = fullyPaid;
+        document.getElementById("paymentFormModal").classList.remove("hidden");
+        if (!fullyPaid) amount.focus();
+    }
+
+    function closePaymentForm() {
+        document.getElementById("paymentFormModal").classList.add("hidden");
+        document.getElementById("paymentFormMessage").textContent = "";
+    }
+
+    // Today's date in Manila as YYYY-MM-DD (used for the default and latest payment date)
+    function manilaTodayValue() {
+        return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(new Date());
+    }
+
+    async function submitPaymentForm(event) {
+        event.preventDefault();
+        if (!canRecordPayment(paymentSaleInfo)) return;
+        const message = document.getElementById("paymentFormMessage");
+        const saveButton = document.getElementById("savePaymentBtn");
+        const orno = document.getElementById("paymentOrNo").value.trim().toUpperCase();
+        const paydate = document.getElementById("paymentDate").value;
+        const amountText = document.getElementById("paymentAmount").value.trim();
+        const amount = Number(amountText);
+        message.textContent = "";
+
+        // Same rules as the server, checked first for quick feedback
+        if (!orno || !paydate || !amountText) {
+            return void (message.textContent = "OR number, payment date, and amount are required.");
+        }
+        if (!/^OR\d{6}$/.test(orno)) {
+            return void (message.textContent = "OR number must be OR followed by 6 digits (e.g. OR000166).");
+        }
+        if (paydate > manilaTodayValue()) return void (message.textContent = "The payment date cannot be in the future.");
+        if (!/^\d+(\.\d{1,2})?$/.test(amountText) || amount <= 0) {
+            return void (message.textContent = "Amount must be greater than 0 with up to two decimal places.");
+        }
+        if (amount > paymentSaleInfo.balance) {
+            return void (message.textContent =
+                `Amount cannot exceed the remaining balance of ${formatMoney(paymentSaleInfo.balance)}.`);
+        }
+
+        saveButton.disabled = true;
+        try {
+            const response = await fetch(
+                API + "/sales/" + encodeURIComponent(paymentSaleInfo.transno) + "/payments",
+                { method: "POST", headers: customerHeaders(), body: JSON.stringify({ orno, paydate, amount: amountText }) }
+            );
+            const data = await response.json();
+            if (!response.ok) {
+                message.textContent = data.error || "Unable to record payment.";
+                return;
+            }
+            closePaymentForm();
+            // Refresh the payments table, Total/Balance summary and the Sales list row
+            await Promise.all([loadSalePayments(), loadSales(salesPage)]);
+        } catch (error) {
+            console.error("Record payment error:", error);
+            message.textContent = "Unable to connect to the server.";
+        } finally {
+            saveButton.disabled = paymentSaleInfo ? paymentSaleInfo.balance <= 0 : false;
+        }
     }
 
     async function loadSalePayments() {
@@ -2910,6 +2996,13 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             document.getElementById("salePaymentsTotal").textContent = formatMoney(data.total);
             document.getElementById("salePaymentsPaid").textContent = formatMoney(data.paid);
             document.getElementById("salePaymentsBalance").textContent = formatMoney(data.balance);
+            paymentSaleInfo = {
+                transno: data.sale.transno,
+                balance: data.balance,
+                next_orno: data.next_orno || "",
+                is_deleted: Boolean(data.sale.is_deleted)
+            };
+            document.getElementById("addPaymentBtn").classList.toggle("hidden", !canRecordPayment(paymentSaleInfo));
             const badge = document.getElementById("salePaymentsBadge");
             badge.className = "payment-pill " + data.payment_status;
             badge.textContent = PAYMENT_LABELS[data.payment_status] || data.payment_status;
@@ -2936,6 +3029,10 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         }
     }
 
+    document.getElementById("addPaymentBtn").addEventListener("click", openPaymentForm);
+    document.getElementById("closePaymentFormBtn").addEventListener("click", closePaymentForm);
+    closeOnOverlay("paymentFormModal", closePaymentForm);
+    document.getElementById("paymentForm").addEventListener("submit", submitPaymentForm);
     document.getElementById("closeSalePaymentsBtn").addEventListener("click", closeSalePayments);
     closeOnOverlay("salePaymentsModal", closeSalePayments);
     document.querySelectorAll("[data-payment-status]").forEach(button => button.addEventListener("click", () => {
@@ -2971,7 +3068,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             endpoint: "/reports/top-customers",
             dateFilters: true,
             empty: "No sales data for this period.",
-            columns: [{ label: "Rank" }, { label: "Cust No" }, { label: "Customer Name" }, { label: "Total Sales", numeric: true }],
+            columns: [{ label: "Rank" }, { label: "Cust No" }, { label: "Customer Name" }, { label: "Total Sales", numeric: true, money: true }],
             cells: c => [c.rank, c.custno, c.custname, formatMoney(c.total_sales)]
         },
         "top-products": {
@@ -2982,7 +3079,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             dateFilters: true,
             empty: "No sales data for this period.",
             columns: [{ label: "Rank" }, { label: "PR Code" }, { label: "Description" },
-                { label: "Qty Sold", numeric: true }, { label: "Sales Amount", numeric: true }],
+                { label: "Qty Sold", numeric: true, quantity: true }, { label: "Sales Amount", numeric: true, money: true }],
             cells: p => [p.rank, p.prodcode, p.description, formatQuantity(p.qty_sold), formatMoney(p.sales_amount)]
         },
         "top-sales": {
@@ -2993,7 +3090,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             dateFilters: true,
             empty: "No sales data for this period.",
             columns: [{ label: "Rank" }, { label: "Trans No" }, { label: "Sales Date" }, { label: "Customer" },
-                { label: "Employee" }, { label: "Total", numeric: true }],
+                { label: "Employee" }, { label: "Total", numeric: true, money: true }],
             cells: s => [
                 s.rank, s.transno, s.salesdate,
                 s.custname ? `${s.custno} - ${s.custname}` : s.custno,
@@ -3007,7 +3104,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             subtitle: "Active products with their latest price as of today.",
             endpoint: "/reports/product-master-list",
             empty: "No products found.",
-            columns: [{ label: "PR Code" }, { label: "Description" }, { label: "Unit" }, { label: "Current Price", numeric: true }],
+            columns: [{ label: "PR Code" }, { label: "Description" }, { label: "Unit" }, { label: "Current Price", numeric: true, money: true }],
             cells: p => [p.prodcode, p.description, p.unit, formatMoney(p.current_price)]
         },
         "active-employees": {
@@ -3037,7 +3134,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             title: "Employee Job History",
             subtitle: "Job history entries of the selected employee, newest first.",
             empty: "No job history found for this employee.",
-            columns: [{ label: "Effective Date" }, { label: "Job" }, { label: "Department" }, { label: "Salary", numeric: true }],
+            columns: [{ label: "Effective Date" }, { label: "Job" }, { label: "Department" }, { label: "Salary", numeric: true, money: true }],
             cells: h => [
                 h.effdate,
                 h.jobdesc ? `${h.jobcode} - ${h.jobdesc}` : h.jobcode,
@@ -3115,6 +3212,8 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             const th = document.createElement("th");
             th.textContent = column.label;
             if (column.numeric) th.className = "numeric-cell";
+            if (column.money) th.classList.add("money-column");
+            if (column.quantity) th.classList.add("quantity-column");
             return th;
         }));
         return row;
@@ -3130,6 +3229,8 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             report.cells(item).forEach((value, index) => {
                 const td = document.createElement("td");
                 if (report.columns[index].numeric) td.className = "numeric-cell";
+                if (report.columns[index].money) td.classList.add("money-column");
+                if (report.columns[index].quantity) td.classList.add("quantity-column");
                 if (value instanceof Node) td.append(value);
                 else td.textContent = value == null ? "" : value;
                 row.append(td);
@@ -3740,6 +3841,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     showUserManagementFeedback("", false);
     closeAddUserModal();
     closeEditUserModal();
+    clearDashboardHome();
     showDashboardPage("dashboard");   // always start on the dashboard home
     }
 
@@ -4357,7 +4459,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         ]},
         { id: "sales", title: "Sales", cols: 1, items: [
             "Add Sale", "Delete Sale", "Add Sale Detail", "Delete Sale Detail",
-            "Edit Sale", "View Sale Detail", "Edit Sale Detail"
+            "Edit Sale", "View Sale Detail", "Edit Sale Detail", "Restore Sale"
         ]},
         { id: "reports", title: "Reports", cols: 1, items: [
             "Top Customers", "Top Products", "All Employees", "Top Sales",
@@ -4425,7 +4527,8 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             "Delete Sale Detail": "sales_detail_delete",
             "Edit Sale": "sales_edit",
             "View Sale Detail": "sales_detail_view",
-            "Edit Sale Detail": "sales_detail_edit"
+            "Edit Sale Detail": "sales_detail_edit",
+            "Restore Sale": "sales_restore"
         },
 
         reports: {
@@ -4685,6 +4788,487 @@ async function openRightsModal(userId, userName) {
 })();
 
   
+    // =====================================================================
+    // DASHBOARD HOME: quick actions + overview cards
+    // Quick actions and cards only appear for modules/rights the user has.
+    // Numbers come from GET /api/dashboard/summary.
+    // =====================================================================
+    let dashboardReady = false;   // true once the user's modules and rights are known
+    let dashboardRequest = 0;
+
+    const DASH_ICONS = {
+        plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+        cart: '<circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/>',
+        user: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/>',
+        box: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.27 6.96 12 12.01l8.73-5.05"/><path d="M12 22.08V12"/>',
+        badge: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M15 10h3"/><path d="M15 14h3"/><path d="M6 16c.6-1.2 1.7-2 3-2s2.4.8 3 2"/>',
+        chart: '<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>',
+        users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+        shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/>',
+        money: '<path d="M12 1v22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
+        clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+        calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/>'
+    };
+
+    function dashIcon(name) {
+        const span = document.createElement("span");
+        span.className = "dash-icon";
+        span.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${DASH_ICONS[name]}</svg>`;
+        return span;
+    }
+
+    // Each action is shown only when show() is true; run() opens the page and its form.
+    const QUICK_ACTIONS = [
+        {
+            label: "New Sale", icon: "cart", page: "sales",
+            show: () => currentUserModules.has(4) && currentUserRights.has("sales_add"),
+            run: () => openSaleModal()
+        },
+        {
+            label: "Add Customer", icon: "user", page: "customers",
+            show: () => canUseCustomerRight("customer_add"),
+            run: () => openCustomerModal()
+        },
+        {
+            label: "Add Product", icon: "box", page: "products",
+            show: () => currentUserModules.has(2) && currentUserRights.has("product_add"),
+            run: () => openProductModal()
+        },
+        {
+            label: "Add Employee", icon: "badge", page: "hr",
+            show: () => hrHasRight("hr_employee_add"),
+            run: () => {
+                if (hrTab !== "employee") document.querySelector('[data-hr-tab="employee"]').click();
+                hrOpenEntityForm(HR_TABS.employee);
+            }
+        },
+        {
+            label: "View Reports", icon: "chart", page: "reports",
+            show: () => Object.keys(REPORTS).some(canOpenReport)
+        },
+        {
+            label: "Add User", icon: "users", page: "users",
+            show: () => isAdminRole(),
+            run: () => document.getElementById("addUserBtn").click()
+        },
+        {
+            label: "Audit Log", icon: "shield", page: "audit",
+            show: () => currentUserRole === "superadmin"
+        }
+    ];
+
+    function renderQuickActions() {
+        const actions = QUICK_ACTIONS.filter(action => canViewPage(action.page) && action.show());
+        document.getElementById("quickActions").replaceChildren(...actions.map(action => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "quick-action-btn";
+            const label = document.createElement("span");
+            label.textContent = action.label;
+            button.append(dashIcon(action.icon), label);
+            button.addEventListener("click", () => {
+                showDashboardPage(action.page);
+                if (action.run) action.run();
+            });
+            return button;
+        }));
+        document.getElementById("quickActionsSection").classList.toggle("hidden", !actions.length);
+    }
+
+    function dashCard({ label, value, icon, page, badge, badgeTone, sub }) {
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "dash-card card-interactive";
+        const header = document.createElement("div");
+        header.className = "dash-card-header";
+        const title = document.createElement("span");
+        title.className = "dash-card-label";
+        title.textContent = label;
+        header.append(title, dashIcon(icon));
+        const stat = document.createElement("div");
+        stat.className = "dash-card-stat";
+        stat.textContent = value;
+        const footer = document.createElement("div");
+        footer.className = "stat-trend-row";
+        if (badge) {
+            const pill = document.createElement("span");
+            pill.className = "stat-badge " + (badgeTone || "green-badge");
+            pill.textContent = badge;
+            footer.append(pill);
+        }
+        if (sub) {
+            const note = document.createElement("span");
+            note.className = "trend-sub";
+            note.textContent = sub;
+            footer.append(note);
+        }
+        card.append(header, stat, footer);
+        card.addEventListener("click", () => showDashboardPage(page));
+        return card;
+    }
+
+    const plural = (count, word) => `${count.toLocaleString("en-US")} ${word}${count === 1 ? "" : "s"}`;
+
+    function dashboardCards(data) {
+        const cards = [];
+        if (data.sales) {
+            const s = data.sales;
+            cards.push(
+                dashCard({ label: "Total Revenue", value: formatMoney(s.revenue), icon: "money", page: "sales",
+                    sub: plural(s.count, "active sale") }),
+                dashCard({ label: "Outstanding Balance", value: formatMoney(s.outstanding), icon: "clock", page: "sales",
+                    badge: s.overdue ? `${s.overdue} overdue` : "Nothing overdue",
+                    badgeTone: s.overdue ? "red-badge" : "green-badge",
+                    sub: plural(s.open, "unpaid transaction") }),
+                dashCard({ label: "Sales This Month", value: formatMoney(s.month_revenue), icon: "calendar", page: "sales",
+                    sub: plural(s.month_count, "sale") })
+            );
+        }
+        if (data.customers) {
+            cards.push(dashCard({ label: "Active Customers", value: data.customers.active.toLocaleString("en-US"),
+                icon: "user", page: "customers", badge: `${data.customers.inactive} inactive`, badgeTone: "muted-badge" }));
+        }
+        if (data.products) {
+            cards.push(dashCard({ label: "Active Products", value: data.products.active.toLocaleString("en-US"),
+                icon: "box", page: "products", badge: `${data.products.inactive} inactive`, badgeTone: "muted-badge" }));
+        }
+        if (data.hr) {
+            cards.push(dashCard({ label: "Active Employees", value: data.hr.employees.toLocaleString("en-US"),
+                icon: "badge", page: "hr", sub: plural(data.hr.departments, "department") }));
+        }
+        if (canViewPage("reports")) {
+            const available = Object.keys(REPORTS).filter(canOpenReport).length;
+            if (available) {
+                cards.push(dashCard({ label: "Reports", value: String(available), icon: "chart", page: "reports",
+                    sub: available === 1 ? "report available" : "reports available" }));
+            }
+        }
+        return cards;
+    }
+
+    function setDashboardMessage(text, retry) {
+        const grid = document.getElementById("dashCards");
+        const message = document.createElement("div");
+        message.className = "dash-message";
+        message.textContent = text;
+        if (retry) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "user-action-btn";
+            button.textContent = "Try again";
+            button.addEventListener("click", loadDashboardSummary);
+            message.append(" ", button);
+        }
+        grid.replaceChildren(message);
+    }
+
+    async function loadDashboardSummary() {
+        if (!dashboardReady) return;
+        renderQuickActions();
+        const hasModules = currentUserModules.size > 0;
+        document.getElementById("dashEmpty").classList.toggle("hidden", hasModules);
+        if (!hasModules) {
+            renderDashboardCharts(null);
+            return document.getElementById("dashCards").replaceChildren();
+        }
+
+        const requestId = ++dashboardRequest;
+        if (!document.getElementById("dashCards").children.length) setDashboardMessage("Loading...");
+        try {
+            const response = await fetch(API + "/dashboard/summary", { headers: customerHeaders() });
+            const data = await response.json().catch(() => ({}));
+            if (requestId !== dashboardRequest) return;
+            if (!response.ok) return setDashboardMessage(data.error || "Unable to load the dashboard.", true);
+            renderDashboardCharts(data);
+            const cards = dashboardCards(data);
+            if (!cards.length) return setDashboardMessage("Nothing to show yet.");
+            document.getElementById("dashCards").replaceChildren(...cards);
+        } catch (error) {
+            if (requestId !== dashboardRequest) return;
+            console.error("Dashboard error:", error);
+            setDashboardMessage("Unable to connect to the server.", true);
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Dashboard charts (plain HTML/CSS bars, no chart library).
+    // One blue for every bar; only "Overdue" uses the critical red, and every
+    // bar is named, so color never carries meaning alone.
+    // ---------------------------------------------------------------------
+    const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const compactMoney = new Intl.NumberFormat("en-US", {
+        style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1
+    });
+    let revenueYear = null;      // year shown in the monthly revenue chart
+    let lastDashboardData = null;
+
+    const chartTooltip = () => document.getElementById("chartTooltip");
+
+    // Shows the shared tooltip beside a mark: value first (strong), label second
+    function showChartTooltip(target, value, label) {
+        const tip = chartTooltip();
+        const strong = document.createElement("strong");
+        strong.textContent = value;
+        const note = document.createElement("span");
+        note.textContent = label;
+        tip.replaceChildren(strong, note);
+        tip.classList.remove("hidden");
+        const rect = target.getBoundingClientRect();
+        const tipRect = tip.getBoundingClientRect();
+        const left = Math.min(Math.max(rect.left + rect.width / 2 - tipRect.width / 2, 8), window.innerWidth - tipRect.width - 8);
+        const top = rect.top - tipRect.height - 8 < 8 ? rect.bottom + 8 : rect.top - tipRect.height - 8;
+        tip.style.left = left + "px";
+        tip.style.top = top + "px";
+    }
+
+    function hideChartTooltip() {
+        chartTooltip().classList.add("hidden");
+    }
+
+    function withTooltip(element, value, label) {
+        const show = () => showChartTooltip(element, value, label);
+        element.addEventListener("pointerenter", show);
+        element.addEventListener("focus", show);
+        element.addEventListener("pointerleave", hideChartTooltip);
+        element.addEventListener("blur", hideChartTooltip);
+        element.setAttribute("aria-label", `${label}: ${value}`);
+    }
+
+    function chartPanel(title, subtitle, wide) {
+        const panel = document.createElement("article");
+        panel.className = "chart-panel" + (wide ? " wide" : "");
+        const header = document.createElement("div");
+        header.className = "chart-panel-header";
+        const titles = document.createElement("div");
+        const h3 = document.createElement("h3");
+        h3.textContent = title;
+        const sub = document.createElement("p");
+        sub.textContent = subtitle;
+        titles.append(h3, sub);
+        header.append(titles);
+        panel.append(header);
+        return { panel, header };
+    }
+
+    // A "nice" axis top (1, 2, 2.5 or 5 x 10^n) and its tick step, about 4 ticks
+    function niceScale(max) {
+        if (max <= 0) return { top: 1, step: 0.25 };
+        const rough = max / 4;
+        const power = Math.pow(10, Math.floor(Math.log10(rough)));
+        const step = [1, 2, 2.5, 5, 10].map(m => m * power).find(s => s >= rough);
+        return { top: Math.ceil(max / step) * step, step };
+    }
+
+    // Horizontal bars: name on the left, value at the bar's end
+    function horizontalBars(items, { valueText, tooltipText, tone }) {
+        const list = document.createElement("div");
+        list.className = "hbar-chart";
+        const max = Math.max(...items.map(item => item.value), 0);
+        items.forEach(item => {
+            const row = document.createElement("div");
+            row.className = "hbar-row";
+            const name = document.createElement("span");
+            name.className = "hbar-label";
+            name.textContent = item.label;
+            name.title = item.label;
+            const track = document.createElement("div");
+            track.className = "hbar-track";
+            const bar = document.createElement("div");
+            bar.className = "hbar-bar" + (tone && tone(item) ? " " + tone(item) : "");
+            // Room is kept at the end for the value label; every bar scales against the same width
+            bar.style.width = max > 0 && item.value > 0 ? `calc((100% - 64px) * ${Math.max(item.value / max, 0.015)})` : "0";
+            bar.tabIndex = 0;
+            withTooltip(bar, valueText(item), tooltipText ? tooltipText(item) : item.label);
+            const value = document.createElement("span");
+            value.className = "hbar-value";
+            value.textContent = valueText(item);
+            track.append(bar, value);
+            row.append(name, track);
+            list.append(row);
+        });
+        return list;
+    }
+
+    function revenueChart(byMonth) {
+        const years = [...new Set(byMonth.map(entry => entry.month.slice(0, 4)))].sort();
+        if (!years.includes(revenueYear)) revenueYear = years[years.length - 1];
+        const { panel, header } = chartPanel("Revenue by Month", "Total of active sales per month", true);
+
+        const select = document.createElement("select");
+        select.className = "chart-select";
+        select.setAttribute("aria-label", "Year");
+        years.slice().reverse().forEach(year => select.append(new Option(year, year)));
+        select.value = revenueYear;
+        select.addEventListener("change", () => {
+            revenueYear = select.value;
+            hideChartTooltip();
+            renderDashboardCharts(lastDashboardData);
+        });
+        header.append(select);
+
+        const byKey = new Map(byMonth.map(entry => [entry.month, entry]));
+        const months = MONTH_NAMES.map((name, index) => {
+            const key = `${revenueYear}-${String(index + 1).padStart(2, "0")}`;
+            const entry = byKey.get(key);
+            return { name, revenue: entry ? entry.revenue : 0, count: entry ? entry.count : 0 };
+        });
+        const yearTotal = months.reduce((sum, month) => sum + month.revenue, 0);
+        const { top, step } = niceScale(Math.max(...months.map(month => month.revenue)));
+        const peak = months.reduce((best, month) => month.revenue > best.revenue ? month : best, months[0]);
+
+        const chart = document.createElement("div");
+        chart.className = "vbar-chart";
+        const axis = document.createElement("div");
+        axis.className = "vbar-axis";
+        const plot = document.createElement("div");
+        plot.className = "vbar-plot";
+        for (let tick = 0; tick <= top + step / 2; tick += step) {
+            const pct = tick / top * 100;
+            const label = document.createElement("span");
+            label.className = "vbar-tick";
+            label.style.bottom = pct + "%";
+            label.textContent = compactMoney.format(tick);
+            axis.append(label);
+            const line = document.createElement("div");
+            line.className = "vbar-grid" + (tick === 0 ? " base" : "");
+            line.style.bottom = pct + "%";
+            plot.append(line);
+        }
+        const columns = document.createElement("div");
+        columns.className = "vbar-columns";
+        months.forEach(month => {
+            const column = document.createElement("div");
+            column.className = "vbar-column";
+            const bar = document.createElement("div");
+            bar.className = "vbar-bar";
+            bar.style.height = month.revenue > 0 ? Math.max(month.revenue / top * 100, 1) + "%" : "0";
+            bar.tabIndex = 0;
+            withTooltip(bar, formatMoney(month.revenue),
+                `${month.name} ${revenueYear} · ${month.count} ${month.count === 1 ? "sale" : "sales"}`);
+            if (month === peak && month.revenue > 0) {
+                const label = document.createElement("span");
+                label.className = "vbar-peak";
+                label.textContent = compactMoney.format(month.revenue);
+                bar.append(label);
+            }
+            const name = document.createElement("span");
+            name.className = "vbar-month";
+            name.textContent = month.name;
+            column.append(bar, name);
+            columns.append(column);
+        });
+        plot.append(columns);
+        chart.append(axis, plot);
+
+        const total = document.createElement("p");
+        total.className = "chart-footnote";
+        total.textContent = `${revenueYear} total: ${formatMoney(yearTotal)}`;
+
+        // Table view: every value without hovering
+        const details = document.createElement("details");
+        details.className = "chart-table";
+        const summary = document.createElement("summary");
+        summary.textContent = "View as table";
+        const table = document.createElement("table");
+        const head = table.createTHead().insertRow();
+        ["Month", "Sales", "Revenue"].forEach(text => {
+            const th = document.createElement("th");
+            th.textContent = text;
+            head.append(th);
+        });
+        const body = table.createTBody();
+        months.forEach(month => {
+            const row = body.insertRow();
+            [`${month.name} ${revenueYear}`, String(month.count), formatMoney(month.revenue)]
+                .forEach(text => { row.insertCell().textContent = text; });
+        });
+        details.append(summary, table);
+
+        panel.append(chart, total, details);
+        return panel;
+    }
+
+    function paymentStatusChart(byStatus) {
+        const total = Object.values(byStatus).reduce((sum, count) => sum + count, 0);
+        const { panel } = chartPanel("Payment Status", `${total} active ${total === 1 ? "sale" : "sales"}`);
+        const items = ["paid", "overdue", "partial", "unpaid", "overpaid"].map(status => ({
+            key: status, label: PAYMENT_LABELS[status], value: byStatus[status] || 0
+        }));
+        panel.append(horizontalBars(items, {
+            valueText: item => item.value.toLocaleString("en-US"),
+            tooltipText: item => `${item.label} · ${total ? Math.round(item.value / total * 100) : 0}% of sales`,
+            tone: item => item.key === "overdue" ? "critical" : ""
+        }));
+        return panel;
+    }
+
+    function topProductsChart(products) {
+        const { panel } = chartPanel("Top Products", "By revenue from active sales");
+        if (!products.length) {
+            panel.append(Object.assign(document.createElement("p"), { className: "chart-empty", textContent: "No sales yet." }));
+            return panel;
+        }
+        panel.append(horizontalBars(products.map(product => ({
+            label: product.description, value: product.revenue, quantity: product.quantity, code: product.prodcode
+        })), {
+            valueText: item => compactMoney.format(item.value),
+            tooltipText: item => `${item.label} (${item.code}) · ${item.quantity.toLocaleString("en-US")} sold · ${formatMoney(item.value)}`
+        }));
+        return panel;
+    }
+
+    function departmentChart(departments) {
+        const total = departments.reduce((sum, dept) => sum + dept.count, 0);
+        const { panel } = chartPanel("Employees by Department", `${total} active ${total === 1 ? "employee" : "employees"}`);
+        if (!departments.length) {
+            panel.append(Object.assign(document.createElement("p"), { className: "chart-empty", textContent: "No active employees." }));
+            return panel;
+        }
+        panel.append(horizontalBars(departments.map(dept => ({ label: dept.deptname, value: dept.count })), {
+            valueText: item => item.value.toLocaleString("en-US"),
+            tooltipText: item => `${item.label} · ${total ? Math.round(item.value / total * 100) : 0}% of employees`
+        }));
+        return panel;
+    }
+
+    function renderDashboardCharts(data) {
+        lastDashboardData = data;
+        hideChartTooltip();
+        const panels = [];
+        if (data && data.sales) {
+            if (data.sales.by_month && data.sales.by_month.length) panels.push(revenueChart(data.sales.by_month));
+            if (data.sales.by_status) panels.push(paymentStatusChart(data.sales.by_status));
+            if (data.sales.top_products) panels.push(topProductsChart(data.sales.top_products));
+        }
+        if (data && data.hr_departments) panels.push(departmentChart(data.hr_departments));
+        document.getElementById("dashCharts").replaceChildren(...panels);
+        document.getElementById("dashChartsSection").classList.toggle("hidden", !panels.length);
+    }
+
+    // The tooltip is fixed-positioned, so drop it when the page scrolls or resizes
+    document.querySelector(".dash-content").addEventListener("scroll", hideChartTooltip, { passive: true });
+    window.addEventListener("resize", hideChartTooltip);
+
+    // Called once the user's modules and rights are loaded (login, refresh, rights change)
+    function refreshDashboardHome() {
+        dashboardReady = true;
+        if (!document.getElementById("dashboardHome").classList.contains("hidden")) loadDashboardSummary();
+    }
+
+    function clearDashboardHome() {
+        dashboardReady = false;
+        dashboardRequest += 1;
+        document.getElementById("quickActions").replaceChildren();
+        document.getElementById("quickActionsSection").classList.add("hidden");
+        document.getElementById("dashCards").replaceChildren();
+        document.getElementById("dashEmpty").classList.add("hidden");
+        document.getElementById("dashCharts").replaceChildren();
+        document.getElementById("dashChartsSection").classList.add("hidden");
+        hideChartTooltip();
+        lastDashboardData = null;
+        revenueYear = null;
+    }
+
     // SESSION RESTORE (runs on page load)
     // If a token already exists in sessionStorage (e.g. page refresh),
     // fetch the user and skip the login screen. Invalid session -> cleared.
