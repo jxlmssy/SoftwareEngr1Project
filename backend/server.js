@@ -1795,6 +1795,141 @@ app.post("/api/sales/:transno/details/:prodcode/restore", requireAuth, requirePa
     }
 });
 
+// =====================================================================
+// REPORTS (module 5)
+// Each report has its own right in rights_catalogue. Admins and
+// superadmins with access to the Reports module can open every report.
+// Inactive (soft-deleted) records are never included.
+// =====================================================================
+
+function requireReport(rightName) {
+    const checkRight = requireRight(5, rightName);
+    return (req, res, next) => {
+        if (["admin", "superadmin"].includes(req.profile.role)) return requireModule(5)(req, res, next);
+        return checkRight(req, res, next);
+    };
+}
+
+const REPORT_EMPLOYEE_COLUMNS = "empno, lastname, firstname, gender, birthdate, hiredate, sepdate";
+
+// Product Master List: active products with their current price, i.e. the
+// latest active price whose effective date is on or before today.
+app.get("/api/reports/product-master-list", requireAuth, requirePasswordSet, requireReport("reports_product_master_list"), async (req, res) => {
+    try {
+        const { data, error } = await admin.from("product")
+            .select("prodcode, description, unit")
+            .eq("is_deleted", false)
+            .order("prodcode");
+        if (error) throw error;
+        const products = data || [];
+        const prices = await unitPricesAsOf(products.map(product => product.prodcode), manilaToday());
+        res.json({
+            rows: products.map(product => ({
+                ...product,
+                current_price: prices.has(product.prodcode) ? prices.get(product.prodcode) : null
+            }))
+        });
+    } catch (error) {
+        console.error("Product master list report error:", error);
+        res.status(500).json({ error: "Unable to load the product master list." });
+    }
+});
+
+// Active Employees: employees with no separation date.
+app.get("/api/reports/active-employees", requireAuth, requirePasswordSet, requireReport("reports_active_employees"), async (req, res) => {
+    const { data, error } = await admin.from("employee")
+        .select(REPORT_EMPLOYEE_COLUMNS)
+        .eq("is_deleted", false)
+        .is("sepdate", null)
+        .order("lastname").order("firstname").order("empno");
+    if (error) {
+        console.error("Active employees report error:", error);
+        return res.status(500).json({ error: "Unable to load active employees." });
+    }
+    res.json({ rows: data || [] });
+});
+
+// All Employees: every employee, including separated ones. Status is
+// "separated" once the separation date has arrived, otherwise "active".
+app.get("/api/reports/all-employees", requireAuth, requirePasswordSet, requireReport("reports_all_employees"), async (req, res) => {
+    const { data, error } = await admin.from("employee")
+        .select(REPORT_EMPLOYEE_COLUMNS)
+        .eq("is_deleted", false)
+        .order("lastname").order("firstname").order("empno");
+    if (error) {
+        console.error("All employees report error:", error);
+        return res.status(500).json({ error: "Unable to load employees." });
+    }
+    const today = manilaToday();
+    res.json({
+        rows: (data || []).map(employee => ({
+            ...employee,
+            status: employee.sepdate && employee.sepdate <= today ? "separated" : "active"
+        }))
+    });
+});
+
+// Employee list for the Employee Job History dropdown.
+app.get("/api/reports/employee-jobhistory/employees", requireAuth, requirePasswordSet, requireReport("reports_employee_jobhist"), async (req, res) => {
+    const { data, error } = await admin.from("employee")
+        .select("empno, lastname, firstname")
+        .eq("is_deleted", false)
+        .order("lastname").order("firstname").order("empno");
+    if (error) {
+        console.error("Job history report employees error:", error);
+        return res.status(500).json({ error: "Unable to load employees." });
+    }
+    res.json({ employees: data || [] });
+});
+
+// Employee Job History: the selected employee's active entries, newest first.
+app.get("/api/reports/employee-jobhistory/:empno", requireAuth, requirePasswordSet, requireReport("reports_employee_jobhist"), async (req, res) => {
+    try {
+        const { data: employee, error: employeeError } = await admin.from("employee")
+            .select("empno, lastname, firstname")
+            .eq("empno", req.params.empno)
+            .eq("is_deleted", false)
+            .maybeSingle();
+        if (employeeError) throw employeeError;
+        if (!employee) return res.status(404).json({ error: "Employee not found." });
+
+        const { data: history, error } = await admin.from("jobhistory")
+            .select("effdate, jobcode, deptcode, salary")
+            .eq("empno", employee.empno)
+            .eq("is_deleted", false)
+            .order("effdate", { ascending: false });
+        if (error) throw error;
+        const rows = history || [];
+
+        const jobcodes = [...new Set(rows.map(row => row.jobcode).filter(Boolean))];
+        const deptcodes = [...new Set(rows.map(row => row.deptcode).filter(Boolean))];
+        const [jobs, departments] = await Promise.all([
+            jobcodes.length
+                ? admin.from("job").select("jobcode, jobdesc").in("jobcode", jobcodes)
+                : Promise.resolve({ data: [], error: null }),
+            deptcodes.length
+                ? admin.from("department").select("deptcode, deptname").in("deptcode", deptcodes)
+                : Promise.resolve({ data: [], error: null })
+        ]);
+        if (jobs.error || departments.error) throw jobs.error || departments.error;
+        const jobNames = new Map((jobs.data || []).map(job => [job.jobcode, job.jobdesc]));
+        const deptNames = new Map((departments.data || []).map(dept => [dept.deptcode, dept.deptname]));
+
+        res.json({
+            employee,
+            rows: rows.map(row => ({
+                ...row,
+                salary: row.salary == null ? null : Number(row.salary),
+                jobdesc: jobNames.get(row.jobcode) || "",
+                deptname: deptNames.get(row.deptcode) || ""
+            }))
+        });
+    } catch (error) {
+        console.error("Employee job history report error:", error);
+        res.status(500).json({ error: "Unable to load job history." });
+    }
+});
+
 // Add a new customer. Validates that all fields are filled and that the customer number is unique. Only users with the "customer_add" right can add customers.
 app.post("/api/customer", requireAuth, requirePasswordSet, requireRight(1, "customer_add"), async (req, res) => {
     const row = {

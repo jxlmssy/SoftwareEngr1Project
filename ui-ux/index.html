@@ -431,14 +431,47 @@
 </section>
 
 <section id="reportsView" class="hidden" data-page-view="reports">
-    <div class="management-heading">
+    <div class="management-heading report-no-print">
         <div>
             <h1>Reports</h1>
             <p>Analytics and exports.</p>
         </div>
     </div>
-    <div class="users-table-wrap">
-        <p class="users-table-state">Coming soon.</p>
+    <div class="hr-tabs report-tabs report-no-print" id="reportTabs" role="tablist" aria-label="Reports">
+        <button type="button" class="hr-tab hidden" data-report="product-master-list" role="tab">Product Master List</button>
+        <button type="button" class="hr-tab hidden" data-report="active-employees" role="tab">Active Employees</button>
+        <button type="button" class="hr-tab hidden" data-report="all-employees" role="tab">All Employees</button>
+        <button type="button" class="hr-tab hidden" data-report="employee-jobhistory" role="tab">Employee Job History</button>
+    </div>
+    <div id="reportPrintArea">
+        <div class="report-heading">
+            <div>
+                <h2 id="reportTitle">Reports</h2>
+                <p id="reportSubtitle"></p>
+                <p class="report-print-meta" id="reportPrintMeta"></p>
+            </div>
+            <div class="report-controls report-no-print">
+                <label class="report-employee-filter hidden" id="reportEmployeeFilter">
+                    <span>Employee</span>
+                    <select id="reportEmployee">
+                        <option value="">Select an employee</option>
+                    </select>
+                </label>
+                <button type="button" class="report-btn" id="reportPrintBtn" disabled>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+                    Print
+                </button>
+                <button type="button" class="report-btn primary" id="reportPdfBtn" disabled>Save as PDF</button>
+            </div>
+        </div>
+        <div class="users-table-wrap report-table-wrap">
+            <table class="users-table report-table">
+                <thead id="reportTableHead"></thead>
+                <tbody id="reportTableBody">
+                    <tr><td class="users-table-state">Open Reports to view a report.</td></tr>
+                </tbody>
+            </table>
+        </div>
     </div>
 </section>
             </main>
