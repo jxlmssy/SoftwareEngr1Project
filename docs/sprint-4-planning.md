@@ -65,3 +65,49 @@ Sprint 4 board.
 7. **Release and demo:** SM-03 (release checklist and demo script) needs the features
    merged and the live site deployed.
 
+## 4. Status Snapshot (Dec 9)
+
+| Role | Done | Open |
+| --- | --- | --- |
+| Developer | 1 of 8 (DEV-01 sales list and New Sale header, PR #305) | DEV-02 to DEV-08 |
+| DB Admin | 6 of 6 (merged early on Dec 8) | None |
+| Tester | 0 of 6 | TST-01 to TST-06 |
+| UI/UX Designer | 0 of 5 | UIX-01 to UIX-05 |
+| Scrum Master | 0 of 5 | All five (this document is S4-SM-01) |
+| **Team** | **7 of 30** | **23** |
+
+Sprint 3 finished with all 30 tasks closed on Dec 9 (DEV-07 #302, DEV-08 #303), so nothing
+carries over into Sprint 4.
+
+## 5. Board Setup
+- **Columns:** Backlog, In progress, In review, Merged.
+- **Every card** is an issue made from the Sprint task template, titled `[S4-XXX-00] name`.
+- **Every PR is added to the Sprint 4 project** (Projects in the PR sidebar), so it shows up
+  in the board and in project filters.
+- **Branches and PRs** carry the Task ID, for example `feature/S4-DEV-02-sale-line-items`.
+- **Moving a card:** to In review when the PR is opened, to Merged when it merges, and the
+  sprint sheet is updated the same day.
+
+## 6. Definition of Done
+As in `docs/team-agreement.md`: the PR is merged and reviewed by someone else, the work is
+tested, the Task ID is linked, and the sheet shows Merged with the PR link. For the final
+sprint, a feature also counts as done only when it works on the deployed site.
+
+## 7. Risks
+See the full Sprint 4 risk register in `docs/sprint-3-velocity-risk-register.md`. The main ones:
+- **Developer workload:** 7 large Developer tasks remain, for one Developer, in the last
+  sprint (R1).
+- **No confirmed end date or demo date** (R3).
+- **Audit log may record the database login instead of the real user** (R4). Not fixed yet.
+- **End-to-end and regression tests come last** and need every feature merged (R7).
+
+## 8. Commitments
+
+| Action | Owner | Due |
+| --- | --- | --- |
+| Hand off sales, payment and report mockups | Joanne | Day 3 |
+| Open DEV-02 (line items with price as of sale date) | Jasmine | Day 5 |
+| Check one recent `audit_log` row and fix the audit user if needed (R4) | Chadwick, Jasmine | Day 3 |
+| Write sales and price-as-of-date test cases | Alexa | Day 5 |
+| Confirm the final demo date and course end date | Jixell | Day 2 |
+| Mid-sprint check (S4-SM-02) | Jixell | Day 5 |
