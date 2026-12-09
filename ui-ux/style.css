@@ -544,8 +544,18 @@ body { font-family: 'Inter Variable', 'Inter', sans-serif; background-color: #0b
 .report-employee-filter select:hover { border-color: #6b82b8; background-color: #2c3a5a; }
 .report-employee-filter select:focus { outline: none; border-color: #818cf8; box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.25); }
 .report-employee-filter option { background: #26324d; color: #f8fafc; }
+.report-date-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.report-date-filters.hidden { display: none; }
+.report-date-filters input { height: 38px; padding: 0 10px; border: 1px solid #4a608f; border-radius: 6px; background: #26324d; color: #f8fafc; font: inherit; font-size: 13px; color-scheme: dark; }
+.report-date-filters input[type="date"] { width: 150px; }
+.report-date-filters input[type="number"] { width: 72px; }
+.report-date-filters input:hover { border-color: #6b82b8; background-color: #2c3a5a; }
+.report-date-filters input:focus { outline: none; border-color: #818cf8; box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.25); }
+.report-date-filters input.invalid { border-color: #ef4444; }
+.report-filter-error { flex-basis: 100%; color: #fca5a5; font-size: 12px; }
+.report-filter-error:empty { display: none; }
 @media (max-width: 560px) {
-    .report-controls, .report-employee-filter { width: 100%; }
+    .report-controls, .report-employee-filter, .report-date-filters { width: 100%; }
     .report-employee-filter select { flex: 1; width: auto; min-width: 0; }
 }
 .report-btn { display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 14px; border: 1px solid #4a608f; border-radius: 6px; background: transparent; color: #f8fafc; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }

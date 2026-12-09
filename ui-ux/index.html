@@ -438,10 +438,13 @@
         </div>
     </div>
     <div class="hr-tabs report-tabs report-no-print" id="reportTabs" role="tablist" aria-label="Reports">
+        <button type="button" class="hr-tab hidden" data-report="top-customers" role="tab">Top Customers</button>
         <button type="button" class="hr-tab hidden" data-report="product-master-list" role="tab">Product Master List</button>
+        <button type="button" class="hr-tab hidden" data-report="top-products" role="tab">Top Products</button>
         <button type="button" class="hr-tab hidden" data-report="active-employees" role="tab">Active Employees</button>
         <button type="button" class="hr-tab hidden" data-report="all-employees" role="tab">All Employees</button>
         <button type="button" class="hr-tab hidden" data-report="employee-jobhistory" role="tab">Employee Job History</button>
+        <button type="button" class="hr-tab hidden" data-report="top-sales" role="tab">Top Sales</button>
     </div>
     <div id="reportPrintArea">
         <div class="report-heading">
@@ -451,6 +454,21 @@
                 <p class="report-print-meta" id="reportPrintMeta"></p>
             </div>
             <div class="report-controls report-no-print">
+                <div class="report-date-filters hidden" id="reportDateFilters">
+                    <label class="report-employee-filter">
+                        <span>From</span>
+                        <input type="date" id="reportFrom">
+                    </label>
+                    <label class="report-employee-filter">
+                        <span>To</span>
+                        <input type="date" id="reportTo">
+                    </label>
+                    <label class="report-employee-filter">
+                        <span>Top N</span>
+                        <input type="number" id="reportTop" min="1" max="100" step="1" value="10" inputmode="numeric">
+                    </label>
+                    <p class="report-filter-error" id="reportFilterError" role="alert"></p>
+                </div>
                 <label class="report-employee-filter hidden" id="reportEmployeeFilter">
                     <span>Employee</span>
                     <select id="reportEmployee">
