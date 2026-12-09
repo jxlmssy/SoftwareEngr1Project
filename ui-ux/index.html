@@ -309,7 +309,7 @@
             <button type="button" class="customer-add-btn hidden" id="addFirstCustomerBtn">+ Add Customer</button>
         </div>
         <table class="users-table">
-            <thead><tr><th>No.</th><th>Name</th><th>Address</th><th>Pay Term</th><th>Status</th><th>Stamp</th><th id="customerActionHeader" class="hidden">Action</th></tr></thead>
+            <thead><tr><th>No.</th><th>Name</th><th>Address</th><th>Pay Term</th><th id="customerBalanceHeader" class="hidden">Balance</th><th>Status</th><th>Stamp</th><th id="customerActionHeader" class="hidden">Action</th></tr></thead>
             <tbody id="customersTableBody"></tbody>
         </table>
     </div>
@@ -413,13 +413,22 @@
             <button type="button" class="customer-add-btn hidden" id="newSaleBtn">+ New Sale</button>
         </div>
     </div>
+    <div class="payment-filter" id="salesPaymentFilter" role="group" aria-label="Filter sales by payment status">
+        <span class="payment-filter-label">Payment</span>
+        <button type="button" class="payment-chip all active" data-payment="all" aria-pressed="true">All</button>
+        <button type="button" class="payment-chip unpaid" data-payment="unpaid" aria-pressed="false">Unpaid</button>
+        <button type="button" class="payment-chip partial" data-payment="partial" aria-pressed="false">Partial</button>
+        <button type="button" class="payment-chip overdue" data-payment="overdue" aria-pressed="false">Overdue</button>
+        <button type="button" class="payment-chip paid" data-payment="paid" aria-pressed="false">Paid</button>
+        <button type="button" class="payment-chip overpaid" data-payment="overpaid" aria-pressed="false">Overpaid</button>
+    </div>
     <div class="users-table-wrap">
         <table class="users-table sales-table">
             <thead>
-                <tr><th>Transaction No.</th><th>Sale Date</th><th>Customer</th><th>Salesperson</th><th>Total</th><th>Status</th><th id="salesActionHeader" class="hidden">Action</th></tr>
+                <tr><th>Transaction No.</th><th>Sale Date</th><th>Customer</th><th>Salesperson</th><th>Total</th><th>Balance</th><th>Status</th><th>Payment</th><th id="salesActionHeader">Action</th></tr>
             </thead>
             <tbody id="salesTableBody">
-                <tr><td colspan="7" class="users-table-state">Open Sales to load transactions.</td></tr>
+                <tr><td colspan="9" class="users-table-state">Open Sales to load transactions.</td></tr>
             </tbody>
         </table>
     </div>
@@ -630,6 +639,46 @@
             </table>
         </div>
         <p class="sale-lines-total">Total: <strong id="saleLinesTotal">$0.00</strong></p>
+    </section>
+</div>
+
+<div class="modal-overlay hidden price-history-overlay" id="salePaymentsModal">
+    <section class="price-history-card" role="dialog" aria-modal="true" aria-labelledby="salePaymentsTitle">
+        <button type="button" class="modal-close-btn" id="closeSalePaymentsBtn" aria-label="Close">&times;</button>
+        <div class="price-history-heading">
+            <div>
+                <h2 id="salePaymentsTitle">Payment Details</h2>
+                <p id="salePaymentsSubtitle"></p>
+            </div>
+        </div>
+        <p class="form-message error" id="salePaymentsMessage" role="alert"></p>
+        <div class="price-history-tabs">
+            <div class="price-status-filter" role="group" aria-label="Filter payments">
+                <button type="button" class="active" data-payment-status="active" aria-pressed="true">Active (0)</button>
+                <button type="button" data-payment-status="inactive" aria-pressed="false">Inactive (0)</button>
+                <button type="button" data-payment-status="all" aria-pressed="false">All (0)</button>
+            </div>
+        </div>
+        <div class="price-history-table-wrap">
+            <table class="price-history-table sale-lines-table">
+                <thead>
+                    <tr>
+                        <th>OR Number</th>
+                        <th>Pay Date</th>
+                        <th class="numeric-cell">Amount</th>
+                        <th>Status</th>
+                        <th>Stamp</th>
+                    </tr>
+                </thead>
+                <tbody id="salePaymentsBody"></tbody>
+            </table>
+        </div>
+        <div class="payment-summary">
+            <p>Sale Total: <strong id="salePaymentsTotal">$0.00</strong></p>
+            <p>Paid: <strong id="salePaymentsPaid">$0.00</strong></p>
+            <p class="payment-summary-balance">Balance: <strong id="salePaymentsBalance">$0.00</strong>
+                <span class="status-badge hidden" id="salePaymentsBadge"></span></p>
+        </div>
     </section>
 </div>
 
