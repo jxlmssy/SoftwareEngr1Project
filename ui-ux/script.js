@@ -523,6 +523,8 @@ function updateProductActionVisibility() {
             if (!hasFreshPageData("hr", 1)) loadHr(1);
         } else if (page === "sales") {
             if (!tablePagesLoaded.sales) loadSales(1);
+        } else if (page === "reports") {
+            openReports();
         } else if (TABLE_PAGES[page] && !tablePagesLoaded[page]) {
             loadTablePage(page);
         }
@@ -2682,6 +2684,259 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     document.getElementById("cancelLineActionBtn").addEventListener("click", closeLineAction);
     document.getElementById("closeLineActionBtn").addEventListener("click", closeLineAction);
     closeOnOverlay("lineActionModal", closeLineAction);
+
+    // =====================================================================
+    // REPORTS
+    // One config per report drives the tab, title, columns and rows. Each
+    // tab is shown only to users with that report's right (admins see all).
+    // Print and Save as PDF both open the browser print dialog; the print
+    // stylesheet hides everything except #reportPrintArea.
+    // =====================================================================
+    const reportStatusBadge = (status, label) => {
+        const badge = document.createElement("span");
+        badge.className = "status-badge " + status;
+        badge.textContent = label;
+        return badge;
+    };
+    const blankDate = value => value || "—";
+    const employeeReportColumns = [
+        { label: "Emp No" }, { label: "Last Name" }, { label: "First Name" },
+        { label: "Gender" }, { label: "Birth Date" }, { label: "Hire Date" }
+    ];
+    const employeeReportCells = e => [e.empno, e.lastname, e.firstname, e.gender, e.birthdate, e.hiredate];
+
+    const REPORTS = {
+        "product-master-list": {
+            right: "reports_product_master_list",
+            title: "Product Master List (Current Price)",
+            subtitle: "Active products with their latest price as of today.",
+            endpoint: "/reports/product-master-list",
+            empty: "No products found.",
+            columns: [{ label: "PR Code" }, { label: "Description" }, { label: "Unit" }, { label: "Current Price", numeric: true }],
+            cells: p => [p.prodcode, p.description, p.unit, formatMoney(p.current_price)]
+        },
+        "active-employees": {
+            right: "reports_active_employees",
+            title: "Active Employees (Not Separated)",
+            subtitle: "Employees with no separation date.",
+            endpoint: "/reports/active-employees",
+            empty: "No active employees found.",
+            columns: employeeReportColumns,
+            cells: employeeReportCells
+        },
+        "all-employees": {
+            right: "reports_all_employees",
+            title: "All Employees (Including Separated)",
+            subtitle: "Every employee, with separation date and status.",
+            endpoint: "/reports/all-employees",
+            empty: "No employees found.",
+            columns: [...employeeReportColumns, { label: "Sep Date" }, { label: "Status" }],
+            cells: e => [
+                ...employeeReportCells(e),
+                blankDate(e.sepdate),
+                e.status === "separated" ? reportStatusBadge("separated", "Separated") : reportStatusBadge("active", "Active")
+            ]
+        },
+        "employee-jobhistory": {
+            right: "reports_employee_jobhist",
+            title: "Employee Job History",
+            subtitle: "Job history entries of the selected employee, newest first.",
+            empty: "No job history found for this employee.",
+            columns: [{ label: "Effective Date" }, { label: "Job" }, { label: "Department" }, { label: "Salary", numeric: true }],
+            cells: h => [
+                h.effdate,
+                h.jobdesc ? `${h.jobcode} - ${h.jobdesc}` : h.jobcode,
+                h.deptname ? `${h.deptcode} - ${h.deptname}` : h.deptcode,
+                formatMoney(h.salary)
+            ]
+        }
+    };
+
+    let activeReport = null;
+    let reportRequest = 0;
+    let reportEmployeesLoaded = false;
+
+    const canOpenReport = key => currentUserModules.has(5) && (isAdminRole() || currentUserRights.has(REPORTS[key].right));
+
+    function setReportState(message, columnCount) {
+        const row = document.createElement("tr");
+        const cell = createUserCell(message, "users-table-state");
+        cell.colSpan = columnCount || 1;
+        row.append(cell);
+        document.getElementById("reportTableBody").replaceChildren(row);
+    }
+
+    function setReportActionsEnabled(enabled) {
+        document.getElementById("reportPrintBtn").disabled = !enabled;
+        document.getElementById("reportPdfBtn").disabled = !enabled;
+    }
+
+    // Called each time the Reports page is shown, so reports are always fresh.
+    function openReports() {
+        reportEmployeesLoaded = false;
+        const allowed = Object.keys(REPORTS).filter(canOpenReport);
+        document.querySelectorAll("[data-report]").forEach(tab =>
+            tab.classList.toggle("hidden", !allowed.includes(tab.dataset.report)));
+        if (!allowed.length) {
+            activeReport = null;
+            document.getElementById("reportTitle").textContent = "Reports";
+            document.getElementById("reportSubtitle").textContent = "";
+            document.getElementById("reportTableHead").replaceChildren();
+            document.getElementById("reportEmployeeFilter").classList.add("hidden");
+            setReportActionsEnabled(false);
+            setReportState("You do not have access to any reports.");
+            return;
+        }
+        selectReport(allowed.includes(activeReport) ? activeReport : allowed[0]);
+    }
+
+    function selectReport(key) {
+        if (!REPORTS[key] || !canOpenReport(key)) return;
+        activeReport = key;
+        const report = REPORTS[key];
+        document.querySelectorAll("[data-report]").forEach(tab => {
+            const selected = tab.dataset.report === key;
+            tab.classList.toggle("active", selected);
+            tab.setAttribute("aria-selected", String(selected));
+        });
+        document.getElementById("reportTitle").textContent = report.title;
+        document.getElementById("reportSubtitle").textContent = report.subtitle;
+        document.getElementById("reportTableHead").replaceChildren(createReportHeaderRow(report));
+        const isJobHistory = key === "employee-jobhistory";
+        document.getElementById("reportEmployeeFilter").classList.toggle("hidden", !isJobHistory);
+        if (isJobHistory) {
+            loadReportEmployees();
+            loadJobHistoryReport();
+        } else {
+            loadReport();
+        }
+    }
+
+    function createReportHeaderRow(report) {
+        const row = document.createElement("tr");
+        row.append(...report.columns.map(column => {
+            const th = document.createElement("th");
+            th.textContent = column.label;
+            if (column.numeric) th.className = "numeric-cell";
+            return th;
+        }));
+        return row;
+    }
+
+    function renderReportRows(report, rows) {
+        if (!rows.length) {
+            setReportState(report.empty, report.columns.length);
+            return;
+        }
+        document.getElementById("reportTableBody").replaceChildren(...rows.map(item => {
+            const row = document.createElement("tr");
+            report.cells(item).forEach((value, index) => {
+                const td = document.createElement("td");
+                if (report.columns[index].numeric) td.className = "numeric-cell";
+                if (value instanceof Node) td.append(value);
+                else td.textContent = value == null ? "" : value;
+                row.append(td);
+            });
+            return row;
+        }));
+    }
+
+    async function fetchReport(path, report, requestId) {
+        setReportActionsEnabled(false);
+        setReportState("Loading...", report.columns.length);
+        try {
+            const response = await fetch(API + path, { headers: customerHeaders() });
+            const data = await response.json();
+            if (requestId !== reportRequest) return null;
+            if (!response.ok) {
+                setReportState(data.error || "Unable to load report.", report.columns.length);
+                return null;
+            }
+            return data;
+        } catch (error) {
+            if (requestId !== reportRequest) return null;
+            console.error("Load report error:", error);
+            setReportState("Unable to connect to the server.", report.columns.length);
+            return null;
+        }
+    }
+
+    async function loadReport() {
+        const report = REPORTS[activeReport];
+        const requestId = ++reportRequest;
+        const data = await fetchReport(report.endpoint, report, requestId);
+        if (!data) return;
+        renderReportRows(report, data.rows || []);
+        setReportActionsEnabled(true);
+    }
+
+    async function loadReportEmployees() {
+        if (reportEmployeesLoaded) return;
+        const select = document.getElementById("reportEmployee");
+        const selected = select.value;
+        try {
+            const response = await fetch(API + "/reports/employee-jobhistory/employees", { headers: customerHeaders() });
+            const data = await response.json();
+            if (!response.ok) return;
+            reportEmployeesLoaded = true;
+            select.replaceChildren(
+                new Option("Select an employee", ""),
+                ...(data.employees || []).map(e =>
+                    new Option(`${e.empno} - ${e.firstname || ""} ${e.lastname || ""}`.trim(), e.empno))
+            );
+            // Keep the previous choice if that employee is still listed
+            select.value = (data.employees || []).some(e => e.empno === selected) ? selected : "";
+            if (select.value !== selected && activeReport === "employee-jobhistory") loadJobHistoryReport();
+        } catch (error) {
+            console.error("Load report employees error:", error);
+        }
+    }
+
+    async function loadJobHistoryReport() {
+        const report = REPORTS["employee-jobhistory"];
+        const select = document.getElementById("reportEmployee");
+        const empno = select.value;
+        const requestId = ++reportRequest;
+        if (!empno) {
+            document.getElementById("reportSubtitle").textContent = report.subtitle;
+            setReportActionsEnabled(false);
+            setReportState("Select an employee to view job history.", report.columns.length);
+            return;
+        }
+        const data = await fetchReport("/reports/employee-jobhistory/" + encodeURIComponent(empno), report, requestId);
+        if (!data) return;
+        const e = data.employee;
+        document.getElementById("reportSubtitle").textContent =
+            `${e.empno} - ${e.firstname || ""} ${e.lastname || ""}`.trim();
+        renderReportRows(report, data.rows || []);
+        setReportActionsEnabled(true);
+    }
+
+    // Print and Save as PDF share the print view. The document title becomes
+    // the default PDF file name, so it is set to the report name and date.
+    function printReport() {
+        if (!activeReport) return;
+        const now = new Date();
+        const stamp = now.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+        document.getElementById("reportPrintMeta").textContent = `Hope, Inc. ERP · Generated ${stamp}`;
+        const originalTitle = document.title;
+        const datePart = now.toISOString().slice(0, 10);
+        document.title = `${document.getElementById("reportTitle").textContent} ${datePart}`;
+        const restore = () => {
+            document.title = originalTitle;
+            window.removeEventListener("afterprint", restore);
+        };
+        window.addEventListener("afterprint", restore);
+        window.print();
+    }
+
+    document.getElementById("reportTabs").addEventListener("click", event => {
+        const tab = event.target.closest("[data-report]");
+        if (tab) selectReport(tab.dataset.report);
+    });
+    document.getElementById("reportEmployee").addEventListener("change", loadJobHistoryReport);
+    document.getElementById("reportPrintBtn").addEventListener("click", printReport);
+    document.getElementById("reportPdfBtn").addEventListener("click", printReport);
 
     function setPageEmptyState(page, isEmpty) {
         const cfg = TABLE_PAGES[page];
