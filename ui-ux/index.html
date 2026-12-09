@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Hope, Inc. ERP</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="style.css?v=8">
+    <link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
 
@@ -857,6 +857,12 @@
                             <button type="button" class="toggle-password" data-target="confirmPassword">Show</button>
                         </div>
                         <small class="field-error" id="confirmPasswordError"></small>
+                        <ul class="password-requirements" aria-label="Password requirements">
+                            <li data-password-rule="length">At least 6 characters long</li>
+                            <li data-password-rule="number">Contains at least 1 number (0-9)</li>
+                            <li data-password-rule="uppercase">Contains at least 1 uppercase letter (A-Z)</li>
+                            <li data-password-rule="match">Passwords match</li>
+                        </ul>
                     </div>
 
                     <button type="submit" class="primary-modal-btn">Create Account</button>

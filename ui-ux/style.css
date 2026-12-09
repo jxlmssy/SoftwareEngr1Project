@@ -176,6 +176,8 @@ body { font-family: 'Inter Variable', 'Inter', sans-serif; background-color: #0b
 
 .field-error { display: block; margin-top: 5px; color: #d93045; font-size: 11px; }
 .field-error:empty { display: none; }
+.password-requirements { margin: 7px 0 0 8px; padding-left: 12px; color: #777b8d; font-size: 10px; line-height: 1.35; }
+.password-requirements li.met { color: #23834d; font-weight: 600; }
 .form-options { display: flex; align-items: center; justify-content: space-between; font-size: 12px; margin: 4px 0 20px; }
 .remember-me { display: flex; align-items: center; gap: 6px; color: #6d7082; cursor: pointer; }
 .form-options a, .switch-mode-text a, .resend-code a { color: #252ca5; text-decoration: none; font-weight: 600; }

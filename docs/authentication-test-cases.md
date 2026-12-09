@@ -8,12 +8,13 @@ To verify that the registration, login, logout, set password, and reset password
 
 ### TC-01 — Register with Valid Details
 
-**Test Data:** Valid name, unused email address, and valid password.
+**Test Data:** Unused email address and a password of at least 6 characters containing an uppercase letter and a number; confirmation matches.
 
 **Steps:**
 1. Open the Register page.
-2. Enter valid required information.
-3. Submit the form.
+2. Enter an unused email address and a password meeting all listed requirements.
+3. Confirm the password and verify each satisfied requirement turns green.
+4. Submit the form.
 
 **Expected Result:** The account is created successfully or the expected next step is displayed.
 
@@ -23,11 +24,11 @@ To verify that the registration, login, logout, set password, and reset password
 
 ### TC-02 — Register with Invalid or Missing Information
 
-**Test Data:** Missing required fields or an invalid email address.
+**Test Data:** Missing required fields, an invalid email, a password missing a required rule, or mismatched confirmation.
 
 **Steps:**
 1. Open the Register page.
-2. Leave a required field empty or enter an invalid email.
+2. Leave a required field empty, enter an invalid email, use a password shorter than 6 characters or missing a number/uppercase letter, or enter a mismatched confirmation.
 3. Submit the form.
 
 **Expected Result:** The application rejects invalid information and displays appropriate validation feedback.
