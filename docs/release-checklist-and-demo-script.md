@@ -82,3 +82,34 @@ never in the repo.**
 | [sales user username] | User with Sales and Reports rights | Sales, payments, reports |
 | [limited user username] | User with Customer view only | Showing that rights hide modules and actions |
 | A new email address | (registered live) | The register and approve flow |
+
+## Part B: Demo Script
+
+**Length:** about 15 minutes, plus questions. **Where:** the live site at https://tiramisuerp.vercel.app.
+**Backup:** the same flow on `localhost:3000` if the live site is down, and screenshots of
+each step in the team shared folder [add link].
+
+| # | Time | Presenter | What to show | What to say |
+| --- | --- | --- | --- | --- |
+| 1 | 1 min | Jixell (SM) | Landing page on a laptop, then on a phone | Introduce HOPE, Inc. ERP, the team, and how we worked: 4 sprints, 30 tasks each, every change through a reviewed PR |
+| 2 | 2 min | Alexa (TST) | Register a new account; show it waits for approval; log in as superadmin and approve it | Sign-up, approval and email confirmation |
+| 3 | 1 min | Jasmine (DEV) | Open the Rights dialog and give the new user Customer and Sales rights; log in as the new user and show only those modules | Per-action rights by module |
+| 4 | 2 min | Jasmine (DEV) | Customers: search, filter, add, edit, soft delete and restore. Products: add a new price with an effective date and show the current price | Customer and product modules, price history |
+| 5 | 2 min | Joanne (UIX) | HR: departments, jobs, an employee profile with the job timeline; log in as a user without View Job History and show salary is hidden | HR module and salary visibility |
+| 6 | 3 min | Jasmine (DEV) | New Sale: pick a customer and salesperson, add line items and show the unit price fills in from the price valid on the sale date; record a payment; show the balance | Sales, payments and balances |
+| 7 | 2 min | Alexa (TST) | Run Top Customers for a date range with Top N; Print / Save as PDF one report | Reports and PDF export |
+| 8 | 1 min | Chadwick (DBA) | Log in as superadmin and open the audit log viewer; filter to show the sale and the rights change made earlier in the demo | Audit trail |
+| 9 | 1 min | Jixell (SM) | Final numbers: tasks done per sprint and merged PRs; what we would do next | Close and take questions |
+
+### Before the demo
+- [ ] Run through the whole script once on the live site, the day before.
+- [ ] Clear old demo sales or note their transaction numbers.
+- [ ] Log out of every account and close extra tabs.
+- [ ] Have the backup (localhost and screenshots) open in another window.
+- [ ] Charge laptops and the phone; check the projector or screen share.
+
+### If something fails during the demo
+- **The live site does not load:** switch to `localhost:3000` (the presenter runs `npm start`
+  in `backend` beforehand).
+- **A step errors:** say what should happen, show the screenshot, and move to the next step.
+- **Email does not arrive:** approve the account directly as superadmin and continue.
