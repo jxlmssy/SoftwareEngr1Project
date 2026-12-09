@@ -1,7 +1,7 @@
 # Hi-Fi Mockups and Handoff Notes
 <img width="2516" height="914" alt="Sales" src="https://github.com/user-attachments/assets/c3537138-c2aa-4d89-a595-d2e5b6e72c10" />
-<img width="1511" height="342" alt="Sales Dialogs and Payment" src="https://github.com/user-attachments/assets/fc250c5b-b1ba-4a18-aa7e-548a413b3eb0" />
-<img width="1086" height="288" alt="Sale Details and Line Item Dialogs" src="https://github.com/user-attachments/assets/62b53da3-026c-48f1-aed6-954dcb523b5e" />
+<img width="1521" height="350" alt="image" src="https://github.com/user-attachments/assets/6431b5e8-0944-4513-abc3-004927bd3152" />
+<img width="1092" height="286" alt="image" src="https://github.com/user-attachments/assets/95cb939d-e1a4-4e5b-8950-eb39285e4ab6" />
 <img width="1726" height="914" alt="Reports Top Customers" src="https://github.com/user-attachments/assets/b1f6f8fb-e3f1-47ff-9cf0-a27f1e9aed4d" />
 <img width="1726" height="914" alt="Reports - Product Master List" src="https://github.com/user-attachments/assets/9e25ba6a-2f50-4680-9dae-2815256ffc4b" />
 <img width="1726" height="914" alt="Reports - Top Products" src="https://github.com/user-attachments/assets/40bb19bf-e567-43b3-9fab-1b8ac5cc133c" />
