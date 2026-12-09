@@ -1340,20 +1340,20 @@ app.get("/api/sales", requireAuth, requirePasswordSet, requireModule(4), async (
         }
         const from = (page - 1) * pageSize;
         const { data: rows, count, error } = await query
-            .order("salesdate", { ascending: false })
             .order("transno", { ascending: false })
             .range(from, from + pageSize - 1);
         if (error) throw error;
 
         const customerNos = [...new Set((rows || []).map(row => row.custno).filter(Boolean))];
         const employeeNos = [...new Set((rows || []).map(row => row.empno).filter(Boolean))];
-        const [customers, employees] = await Promise.all([
+        const [customers, employees, saleTotals] = await Promise.all([
             customerNos.length
                 ? admin.from("customer").select("custno, custname").in("custno", customerNos)
                 : Promise.resolve({ data: [], error: null }),
             employeeNos.length
                 ? admin.from("employee").select("empno, firstname, lastname").in("empno", employeeNos)
-                : Promise.resolve({ data: [], error: null })
+                : Promise.resolve({ data: [], error: null }),
+            salesTotals(rows || [])
         ]);
         if (customers.error || employees.error) throw customers.error || employees.error;
 
@@ -1366,7 +1366,8 @@ app.get("/api/sales", requireAuth, requirePasswordSet, requireModule(4), async (
             rows: (rows || []).map(row => ({
                 ...row,
                 customer_name: customerNames.get(row.custno) || row.custno || "",
-                salesperson_name: employeeNames.get(row.empno) || row.empno || ""
+                salesperson_name: employeeNames.get(row.empno) || row.empno || "",
+                sale_total: saleTotals.get(row.transno) || 0
             })),
             total: count || 0,
             page,
@@ -1449,6 +1450,320 @@ app.post("/api/sales", requireAuth, requirePasswordSet, requireRight(4, "sales_a
     } catch (error) {
         console.error("Create sale error:", error);
         res.status(500).json({ error: "Unable to create sale." });
+    }
+});
+
+// =====================================================================
+// SALE DETAILS (line items)
+// salesdetail has no price column: a line's unit price is always the
+// product's latest active pricehist row with effdate on or before the
+// sale's salesdate. Line total = quantity x unit price.
+// =====================================================================
+
+// Quantity is a whole number of at least 1 (column is DECIMAL(10,2)).
+const parseLineQuantity = value => {
+    if (typeof value !== "number" && typeof value !== "string") return null;
+    const textValue = String(value).trim();
+    if (!/^\d+$/.test(textValue)) return null;
+    const quantity = Number(textValue);
+    return Number.isSafeInteger(quantity) && quantity >= 1 && quantity <= 99999999 ? quantity : null;
+};
+
+// Returns Map(prodcode -> unitprice) using each product's latest active
+// price whose effective date is on or before salesdate.
+async function unitPricesAsOf(prodcodes, salesdate) {
+    const prices = new Map();
+    if (!prodcodes.length) return prices;
+    const batchSize = 1000; // Supabase returns at most 1000 rows per request
+    for (let from = 0; ; from += batchSize) {
+        const { data, error } = await admin.from("pricehist")
+            .select("prodcode, effdate, unitprice")
+            .in("prodcode", prodcodes)
+            .eq("is_deleted", false)
+            .lte("effdate", salesdate)
+            .order("effdate", { ascending: false })
+            .order("prodcode")
+            .range(from, from + batchSize - 1);
+        if (error) throw error;
+        for (const row of data || []) {
+            if (!prices.has(row.prodcode)) prices.set(row.prodcode, Number(row.unitprice));
+        }
+        if (!data || data.length < batchSize) break;
+    }
+    return prices;
+}
+
+// Loads the sale header. Responds with 404 and returns null if it doesn't exist.
+async function loadSaleForDetails(transno, res) {
+    const { data, error } = await admin.from("sales")
+        .select("transno, salesdate, custno, is_deleted")
+        .eq("transno", transno)
+        .maybeSingle();
+    if (error) throw error;
+    if (!data) {
+        res.status(404).json({ error: "Sale not found." });
+        return null;
+    }
+    return data;
+}
+
+// Line-item changes are only allowed on active sales.
+async function loadActiveSaleForDetails(transno, res) {
+    const sale = await loadSaleForDetails(transno, res);
+    if (!sale) return null;
+    if (sale.is_deleted) {
+        res.status(409).json({ error: "This sale is inactive. Restore it before changing its line items." });
+        return null;
+    }
+    return sale;
+}
+
+const roundMoney = amount => Math.round(amount * 100) / 100;
+
+// Returns Map(transno -> sale total) for the given sales (each needs transno
+// and salesdate). A total is the sum of the sale's active line totals, using
+// each product's latest active price on or before that sale's own date.
+async function salesTotals(sales) {
+    const totals = new Map();
+    if (!sales.length) return totals;
+    const salesDates = new Map(sales.map(sale => [sale.transno, sale.salesdate]));
+
+    const { data: lines, error } = await admin.from("salesdetail")
+        .select("transno, prodcode, quantity")
+        .in("transno", [...salesDates.keys()])
+        .eq("is_deleted", false);
+    if (error) throw error;
+    if (!lines || !lines.length) return totals;
+
+    // Price history per product, newest first
+    const pricesByProduct = new Map();
+    const prodcodes = [...new Set(lines.map(line => line.prodcode))];
+    const batchSize = 1000; // Supabase returns at most 1000 rows per request
+    for (let from = 0; ; from += batchSize) {
+        const { data, error: priceError } = await admin.from("pricehist")
+            .select("prodcode, effdate, unitprice")
+            .in("prodcode", prodcodes)
+            .eq("is_deleted", false)
+            .order("effdate", { ascending: false })
+            .order("prodcode")
+            .range(from, from + batchSize - 1);
+        if (priceError) throw priceError;
+        for (const row of data || []) {
+            if (!pricesByProduct.has(row.prodcode)) pricesByProduct.set(row.prodcode, []);
+            pricesByProduct.get(row.prodcode).push(row);
+        }
+        if (!data || data.length < batchSize) break;
+    }
+
+    for (const line of lines) {
+        const salesdate = salesDates.get(line.transno);
+        const price = (pricesByProduct.get(line.prodcode) || []).find(row => row.effdate <= salesdate);
+        if (!price) continue; // no price as of the sale date: line contributes nothing
+        totals.set(line.transno, (totals.get(line.transno) || 0) + Number(line.quantity) * Number(price.unitprice));
+    }
+    for (const [transno, total] of totals) totals.set(transno, roundMoney(total));
+    return totals;
+}
+
+app.get("/api/sales/:transno/details", requireAuth, requirePasswordSet, requireRight(4, "sales_detail_view"), async (req, res) => {
+    const status = String(req.query.status || "active");
+    if (!["active", "inactive", "all"].includes(status)) {
+        return res.status(400).json({ error: "Status must be active, inactive, or all." });
+    }
+    try {
+        const sale = await loadSaleForDetails(req.params.transno, res);
+        if (!sale) return;
+
+        const [lines, customer] = await Promise.all([
+            admin.from("salesdetail")
+                .select("transno, prodcode, quantity, is_deleted, stamp")
+                .eq("transno", sale.transno)
+                .order("prodcode"),
+            admin.from("customer").select("custname").eq("custno", sale.custno).maybeSingle()
+        ]);
+        if (lines.error || customer.error) throw lines.error || customer.error;
+
+        const allLines = lines.data || [];
+        const prodcodes = [...new Set(allLines.map(line => line.prodcode))];
+        const [products, prices] = await Promise.all([
+            prodcodes.length
+                ? admin.from("product").select("prodcode, description, unit").in("prodcode", prodcodes)
+                : Promise.resolve({ data: [], error: null }),
+            unitPricesAsOf(prodcodes, sale.salesdate)
+        ]);
+        if (products.error) throw products.error;
+        const productsByCode = new Map((products.data || []).map(product => [product.prodcode, product]));
+
+        const enriched = allLines.map(line => {
+            const product = productsByCode.get(line.prodcode);
+            const unitprice = prices.has(line.prodcode) ? prices.get(line.prodcode) : null;
+            const quantity = Number(line.quantity);
+            return {
+                ...line,
+                quantity,
+                description: product ? product.description : "",
+                unit: product ? product.unit : "",
+                unitprice,
+                line_total: unitprice === null ? null : roundMoney(quantity * unitprice)
+            };
+        });
+        const activeLines = enriched.filter(line => !line.is_deleted);
+        const rows = status === "all" ? enriched
+            : enriched.filter(line => line.is_deleted === (status === "inactive"));
+
+        res.json({
+            sale: {
+                transno: sale.transno,
+                salesdate: sale.salesdate,
+                custno: sale.custno,
+                customer_name: customer.data ? customer.data.custname : "",
+                is_deleted: sale.is_deleted
+            },
+            rows,
+            counts: {
+                active: activeLines.length,
+                inactive: enriched.length - activeLines.length,
+                all: enriched.length
+            },
+            total: roundMoney(activeLines.reduce((sum, line) => sum + (line.line_total || 0), 0))
+        });
+    } catch (error) {
+        console.error("Sale details error:", error);
+        res.status(500).json({ error: "Unable to load sale details." });
+    }
+});
+
+// Active products with their unit price as of this sale's date, for the
+// Add Line Item dropdown and price hint.
+app.get("/api/sales/:transno/details/products", requireAuth, requirePasswordSet, requireModule(4), async (req, res) => {
+    try {
+        const sale = await loadSaleForDetails(req.params.transno, res);
+        if (!sale) return;
+        const { data, error } = await admin.from("product")
+            .select("prodcode, description, unit")
+            .eq("is_deleted", false)
+            .order("prodcode");
+        if (error) throw error;
+        const products = data || [];
+        const prices = await unitPricesAsOf(products.map(product => product.prodcode), sale.salesdate);
+        res.json({
+            salesdate: sale.salesdate,
+            products: products.map(product => ({
+                ...product,
+                unitprice: prices.has(product.prodcode) ? prices.get(product.prodcode) : null
+            }))
+        });
+    } catch (error) {
+        console.error("Sale detail products error:", error);
+        res.status(500).json({ error: "Unable to load products." });
+    }
+});
+
+app.post("/api/sales/:transno/details", requireAuth, requirePasswordSet, requireRight(4, "sales_detail_add"), async (req, res) => {
+    const prodcode = text(req.body.prodcode).toUpperCase();
+    const quantity = parseLineQuantity(req.body.quantity);
+    if (!prodcode) return res.status(400).json({ error: "Select a product." });
+    if (quantity === null) return res.status(400).json({ error: "Quantity must be a whole number of at least 1." });
+
+    try {
+        const sale = await loadActiveSaleForDetails(req.params.transno, res);
+        if (!sale) return;
+
+        const [product, existing, prices] = await Promise.all([
+            admin.from("product").select("prodcode")
+                .eq("prodcode", prodcode).eq("is_deleted", false).maybeSingle(),
+            admin.from("salesdetail").select("is_deleted")
+                .eq("transno", sale.transno).eq("prodcode", prodcode).maybeSingle(),
+            unitPricesAsOf([prodcode], sale.salesdate)
+        ]);
+        if (product.error || existing.error) throw product.error || existing.error;
+        if (!product.data) return res.status(400).json({ error: "Select an active product." });
+        if (!prices.has(prodcode)) {
+            return res.status(400).json({ error: `This product has no price on or before the sale date (${sale.salesdate}).` });
+        }
+        if (existing.data && !existing.data.is_deleted) {
+            return res.status(409).json({ error: "This product is already on this sale. Edit the existing line." });
+        }
+
+        // (transno, prodcode) is the primary key, so a previously deleted line
+        // for the same product is reactivated with the new quantity.
+        const { error } = existing.data
+            ? await admin.from("salesdetail").update({ quantity, is_deleted: false })
+                .eq("transno", sale.transno).eq("prodcode", prodcode).eq("is_deleted", true)
+            : await admin.from("salesdetail").insert({ transno: sale.transno, prodcode, quantity, is_deleted: false });
+        if (error) {
+            if (error.code === "23505") {
+                return res.status(409).json({ error: "This product is already on this sale. Edit the existing line." });
+            }
+            throw error;
+        }
+        res.status(201).json({ message: "Line item added." });
+    } catch (error) {
+        console.error("Add sale detail error:", error);
+        res.status(500).json({ error: "Unable to add line item." });
+    }
+});
+
+// Only the quantity can change. To use a different product, delete the line and add a new one.
+app.put("/api/sales/:transno/details/:prodcode", requireAuth, requirePasswordSet, requireRight(4, "sales_detail_edit"), async (req, res) => {
+    const quantity = parseLineQuantity(req.body.quantity);
+    if (quantity === null) return res.status(400).json({ error: "Quantity must be a whole number of at least 1." });
+    try {
+        const sale = await loadActiveSaleForDetails(req.params.transno, res);
+        if (!sale) return;
+        const { data, error } = await admin.from("salesdetail")
+            .update({ quantity })
+            .eq("transno", sale.transno)
+            .eq("prodcode", req.params.prodcode)
+            .eq("is_deleted", false)
+            .select("prodcode")
+            .maybeSingle();
+        if (error) throw error;
+        if (!data) return res.status(404).json({ error: "Active line item not found." });
+        res.json({ message: "Line item updated." });
+    } catch (error) {
+        console.error("Edit sale detail error:", error);
+        res.status(500).json({ error: "Unable to update line item." });
+    }
+});
+
+app.delete("/api/sales/:transno/details/:prodcode", requireAuth, requirePasswordSet, requireRight(4, "sales_detail_delete"), async (req, res) => {
+    try {
+        const sale = await loadActiveSaleForDetails(req.params.transno, res);
+        if (!sale) return;
+        const { data, error } = await admin.from("salesdetail")
+            .update({ is_deleted: true })
+            .eq("transno", sale.transno)
+            .eq("prodcode", req.params.prodcode)
+            .eq("is_deleted", false)
+            .select("prodcode")
+            .maybeSingle();
+        if (error) throw error;
+        if (!data) return res.status(404).json({ error: "Active line item not found." });
+        res.json({ message: "Line item marked inactive." });
+    } catch (error) {
+        console.error("Delete sale detail error:", error);
+        res.status(500).json({ error: "Unable to deactivate line item." });
+    }
+});
+
+app.post("/api/sales/:transno/details/:prodcode/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+    try {
+        const sale = await loadActiveSaleForDetails(req.params.transno, res);
+        if (!sale) return;
+        const { data, error } = await admin.from("salesdetail")
+            .update({ is_deleted: false })
+            .eq("transno", sale.transno)
+            .eq("prodcode", req.params.prodcode)
+            .eq("is_deleted", true)
+            .select("prodcode")
+            .maybeSingle();
+        if (error) throw error;
+        if (!data) return res.status(404).json({ error: "Inactive line item not found." });
+        res.json({ message: "Line item restored." });
+    } catch (error) {
+        console.error("Restore sale detail error:", error);
+        res.status(500).json({ error: "Unable to restore line item." });
     }
 });
 
@@ -1559,7 +1874,7 @@ app.get("/api/employee", requireAuth, requirePasswordSet, requireModule(3), asyn
 
     const from = (page - 1) * pageSize;
     const [rowsResult, activeCount, inactiveCount, allCount] = await Promise.all([
-        rowsQuery.order("lastname").order("firstname").order("empno").range(from, from + pageSize - 1),
+        rowsQuery.order("empno", { ascending: true }).range(from, from + pageSize - 1),
         countQuery(false),
         isAdmin ? countQuery(true) : Promise.resolve({ count: 0, error: null }),
         countQuery(null)

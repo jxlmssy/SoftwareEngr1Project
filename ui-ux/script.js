@@ -2169,12 +2169,21 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         return currentUserModules.has(4) && currentUserRights.has("sales_add");
     }
 
+    function hasSalesRight(right) {
+        return currentUserModules.has(4) && currentUserRights.has(right);
+    }
+
+    function salesColumnCount() {
+        return hasSalesRight("sales_detail_view") ? 6 : 5;
+    }
+
     async function loadSales(page) {
         const requestNo = ++salesRequest;
         const tbody = document.getElementById("salesTableBody");
         const search = document.getElementById("salesSearch").value.trim();
         document.getElementById("newSaleBtn").classList.toggle("hidden", !canUseSalesRight());
-        setTableState(tbody, "Loading...", 4);
+        document.getElementById("salesActionHeader").classList.toggle("hidden", !hasSalesRight("sales_detail_view"));
+        setTableState(tbody, "Loading...", salesColumnCount());
         try {
             const params = new URLSearchParams({ search, page: String(page) });
             const response = await fetch(API + "/sales?" + params, { headers: customerHeaders() });
@@ -2182,7 +2191,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             if (requestNo !== salesRequest) return;
             if (!response.ok) {
                 tablePagesLoaded.sales = false;
-                return setTableState(tbody, data.error || "Unable to load sales.", 4);
+                return setTableState(tbody, data.error || "Unable to load sales.", salesColumnCount());
             }
 
             tablePagesLoaded.sales = true;
@@ -2193,7 +2202,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             document.getElementById("salesNext").disabled = salesPage >= pages;
             document.getElementById("salesListToolbar").classList.toggle("hidden", pages <= 1);
             if (salesPage !== page && data.total > 0) return loadSales(pages);
-            if (!data.rows || !data.rows.length) return setTableState(tbody, "No sales found.", 4);
+            if (!data.rows || !data.rows.length) return setTableState(tbody, "No sales found.", salesColumnCount());
 
             tbody.replaceChildren(...data.rows.map(sale => {
                 const row = document.createElement("tr");
@@ -2201,15 +2210,27 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
                     createUserCell(sale.transno),
                     createUserCell(sale.salesdate),
                     createUserCell(sale.customer_name),
-                    createUserCell(sale.salesperson_name)
+                    createUserCell(sale.salesperson_name),
+                    createUserCell(formatPeso(sale.sale_total || 0), "numeric-cell")
                 );
+                if (hasSalesRight("sales_detail_view")) {
+                    const action = document.createElement("td");
+                    action.className = "user-actions-cell";
+                    const details = document.createElement("button");
+                    details.type = "button";
+                    details.className = "user-action-btn";
+                    details.textContent = "Details";
+                    details.addEventListener("click", () => openSaleDetails(sale));
+                    action.append(details);
+                    row.append(action);
+                }
                 return row;
             }));
         } catch (error) {
             if (requestNo !== salesRequest) return;
             console.error("Load sales error:", error);
             tablePagesLoaded.sales = false;
-            setTableState(tbody, "Unable to connect to the server.", 4);
+            setTableState(tbody, "Unable to connect to the server.", salesColumnCount());
             showConnectionError("sales", () => loadSales(page));
         }
     }
@@ -2306,6 +2327,348 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     });
     document.getElementById("salesPrev").addEventListener("click", () => loadSales(salesPage - 1));
     document.getElementById("salesNext").addEventListener("click", () => loadSales(salesPage + 1));
+
+    // =====================================================================
+    // SALE DETAILS (line items)
+    // The unit price is never typed in: the server returns each product's
+    // latest price on or before the sale date. Line Total = Qty x Unit Price,
+    // and the sale Total is the sum of the active line totals.
+    // =====================================================================
+    const pesoFormat = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" });
+    const formatPeso = amount => amount == null ? "No price" : pesoFormat.format(Number(amount));
+    const formatQuantity = quantity => Number(quantity).toLocaleString("en-US", { maximumFractionDigits: 2 });
+    const isAdminRole = () => ["admin", "superadmin"].includes(currentUserRole);
+
+    let activeSale = null;            // sale header whose details are open
+    let activeLineStatus = "active";
+    let saleLinesRequest = 0;
+    let editingLine = null;           // line being edited; null while adding
+    let lineProducts = [];            // products (with unit price as of the sale date) for the form
+    let lineProductsRequest = 0;
+    let pendingLineAction = null;
+
+    function setSaleLinesState(message) {
+        const row = document.createElement("tr");
+        const cell = createPriceCell(message, "price-history-state");
+        cell.colSpan = 7;
+        row.append(cell);
+        document.getElementById("saleLinesBody").replaceChildren(row);
+        document.getElementById("saleLinesActionHeader").classList.add("hidden");
+    }
+
+    function openSaleDetails(sale) {
+        if (!hasSalesRight("sales_detail_view")) return;
+        activeSale = { transno: sale.transno, salesdate: sale.salesdate, is_deleted: false };
+        activeLineStatus = "active";
+        document.getElementById("saleDetailsTitle").textContent = `Sale Details - ${sale.transno}`;
+        document.getElementById("saleDetailsSubtitle").textContent = sale.salesdate || "";
+        document.getElementById("saleLinesTotal").textContent = formatPeso(0);
+        document.getElementById("addLineBtn").classList.add("hidden");
+        document.getElementById("saleDetailsModal").classList.remove("hidden");
+        loadSaleLines();
+    }
+
+    function closeSaleDetails() {
+        saleLinesRequest += 1;
+        closeLineItemModal();
+        closeLineAction();
+        activeSale = null;
+        document.getElementById("saleDetailsModal").classList.add("hidden");
+    }
+
+    async function loadSaleLines() {
+        if (!activeSale) return;
+        const requestId = ++saleLinesRequest;
+        const message = document.getElementById("saleDetailsMessage");
+        message.textContent = "";
+        setSaleLinesState("Loading line items...");
+        try {
+            const response = await fetch(
+                API + "/sales/" + encodeURIComponent(activeSale.transno) + "/details?" +
+                    new URLSearchParams({ status: activeLineStatus }),
+                { headers: customerHeaders() }
+            );
+            const data = await response.json();
+            if (requestId !== saleLinesRequest) return;
+            if (!response.ok) {
+                message.textContent = data.error || "Unable to load sale details.";
+                setSaleLinesState(data.error || "Unable to load sale details.");
+                return;
+            }
+
+            activeSale = data.sale;
+            document.getElementById("saleDetailsSubtitle").textContent =
+                [data.sale.salesdate, data.sale.custno, data.sale.customer_name].filter(Boolean).join(" - ");
+            ["active", "inactive", "all"].forEach(status => {
+                const button = document.querySelector(`[data-line-status="${status}"]`);
+                button.textContent = `${status.charAt(0).toUpperCase()}${status.slice(1)} (${data.counts[status]})`;
+                const isActive = activeLineStatus === status;
+                button.classList.toggle("active", isActive);
+                button.setAttribute("aria-pressed", String(isActive));
+            });
+            document.getElementById("saleLinesTotal").textContent = formatPeso(data.total);
+            const saleIsActive = !data.sale.is_deleted;
+            document.getElementById("addLineBtn").classList.toggle(
+                "hidden", !saleIsActive || !hasSalesRight("sales_detail_add"));
+
+            if (!data.rows.length) return setSaleLinesState("No line items found.");
+            const rows = data.rows.map(line => createSaleLineRow(line, saleIsActive));
+            document.getElementById("saleLinesBody").replaceChildren(...rows);
+            const actionCells = rows.map(row => row.lastElementChild);
+            actionCells.forEach(cell => cell.classList.toggle("hidden", !cell.childElementCount));
+            document.getElementById("saleLinesActionHeader").classList.toggle(
+                "hidden", !actionCells.some(cell => cell.childElementCount));
+        } catch (error) {
+            if (requestId !== saleLinesRequest) return;
+            console.error("Load sale details error:", error);
+            setSaleLinesState("Unable to connect to the server.");
+        }
+    }
+
+    function createSaleLineRow(line, saleIsActive) {
+        const row = document.createElement("tr");
+        row.classList.toggle("inactive-row", Boolean(line.is_deleted));
+        const actions = document.createElement("td");
+        actions.className = "price-history-actions";
+        if (saleIsActive) {
+            if (line.is_deleted) {
+                if (isAdminRole()) {
+                    actions.append(createPriceActionButton("Restore", "restore", () => openLineAction(line, "restore")));
+                }
+            } else {
+                if (hasSalesRight("sales_detail_edit")) {
+                    actions.append(createPriceActionButton("Edit ✎", "edit", () => openLineItemModal(line)));
+                }
+                if (hasSalesRight("sales_detail_delete")) {
+                    actions.append(createPriceActionButton("Delete", "delete", () => openLineAction(line, "delete")));
+                }
+            }
+        }
+        row.append(
+            createPriceCell(lineProductLabel(line)),
+            createPriceCell(formatQuantity(line.quantity), "numeric-cell"),
+            createPriceCell(formatPeso(line.unitprice), "numeric-cell"),
+            createPriceCell(formatPeso(line.line_total), "numeric-cell"),
+            createPriceStatusCell(line.is_deleted),
+            createPriceCell(fmtStamp(line.stamp), "price-history-stamp"),
+            actions
+        );
+        return row;
+    }
+
+    function lineProductLabel(product, withUnit) {
+        const label = product.description ? `${product.prodcode} - ${product.description}` : product.prodcode;
+        return withUnit && product.unit ? `${label} (${product.unit})` : label;
+    }
+
+    // ----- Add / Edit Line Item -----
+
+    async function openLineItemModal(line) {
+        if (!activeSale || activeSale.is_deleted) return;
+        if (!hasSalesRight(line ? "sales_detail_edit" : "sales_detail_add")) return;
+        const requestId = ++lineProductsRequest;
+        editingLine = line || null;
+        const select = document.getElementById("lineProduct");
+        const saveButton = document.getElementById("saveLineItemBtn");
+        const message = document.getElementById("lineItemMessage");
+        document.getElementById("lineItemForm").reset();
+        message.textContent = "";
+        document.getElementById("lineItemTitle").textContent = line ? "Edit Line Item" : "Add Line Item";
+        saveButton.textContent = line ? "Update Line" : "Save Line";
+        document.getElementById("lineTransNo").value = activeSale.transno;
+        document.getElementById("lineQuantity").value = line ? String(Number(line.quantity)) : "1";
+        document.getElementById("lineItemModal").classList.remove("hidden");
+
+        if (line) {
+            // The product is locked while editing; only the quantity can change.
+            lineProducts = [line];
+            select.replaceChildren(new Option(lineProductLabel(line, true), line.prodcode));
+            select.disabled = true;
+            saveButton.disabled = false;
+            updateLinePriceHint();
+            document.getElementById("lineQuantity").focus();
+            return;
+        }
+
+        lineProducts = [];
+        select.disabled = false;
+        select.replaceChildren(new Option("Loading products...", ""));
+        saveButton.disabled = true;
+        updateLinePriceHint();
+        try {
+            const response = await fetch(
+                API + "/sales/" + encodeURIComponent(activeSale.transno) + "/details/products",
+                { headers: customerHeaders() }
+            );
+            const data = await response.json();
+            if (requestId !== lineProductsRequest) return;
+            if (!response.ok) {
+                select.replaceChildren(new Option("Select a product", ""));
+                message.textContent = data.error || "Unable to load products.";
+                return;
+            }
+            lineProducts = data.products || [];
+            select.replaceChildren(
+                new Option("Select a product", ""),
+                ...lineProducts.map(product => new Option(lineProductLabel(product, true), product.prodcode))
+            );
+            saveButton.disabled = false;
+            updateLinePriceHint();
+            select.focus();
+        } catch (error) {
+            if (requestId !== lineProductsRequest) return;
+            console.error("Load line products error:", error);
+            select.replaceChildren(new Option("Select a product", ""));
+            message.textContent = "Unable to connect to the server.";
+        }
+    }
+
+    function closeLineItemModal() {
+        lineProductsRequest += 1;
+        editingLine = null;
+        lineProducts = [];
+        document.getElementById("lineItemModal").classList.add("hidden");
+        document.getElementById("lineItemForm").reset();
+        document.getElementById("lineProduct").disabled = false;
+        document.getElementById("lineItemMessage").textContent = "";
+        document.getElementById("linePriceHint").textContent = "";
+    }
+
+    // "Current unit price as of sale date: ₱71,300.00 x 1 = ₱71,300.00"
+    function updateLinePriceHint() {
+        const hint = document.getElementById("linePriceHint");
+        const prodcode = document.getElementById("lineProduct").value;
+        const product = lineProducts.find(item => item.prodcode === prodcode);
+        hint.classList.remove("warning");
+        if (!product) {
+            hint.textContent = prodcode || !lineProducts.length ? "" :
+                "Select a product to see its unit price as of the sale date.";
+            return;
+        }
+        if (product.unitprice == null) {
+            hint.classList.add("warning");
+            hint.textContent = `No price on or before the sale date (${activeSale ? activeSale.salesdate : ""}). Add one in Products first.`;
+            return;
+        }
+        const quantityText = document.getElementById("lineQuantity").value.trim();
+        const quantity = /^\d+$/.test(quantityText) ? Number(quantityText) : null;
+        hint.textContent = `Current unit price as of sale date: ${formatPeso(product.unitprice)}` +
+            (quantity && quantity >= 1
+                ? ` x ${formatQuantity(quantity)} = ${formatPeso(Math.round(product.unitprice * quantity * 100) / 100)}`
+                : "");
+    }
+
+    async function submitLineItem(event) {
+        event.preventDefault();
+        if (!activeSale) return;
+        const message = document.getElementById("lineItemMessage");
+        const saveButton = document.getElementById("saveLineItemBtn");
+        const prodcode = editingLine ? editingLine.prodcode : document.getElementById("lineProduct").value;
+        const quantity = document.getElementById("lineQuantity").value.trim();
+        message.textContent = "";
+        if (!prodcode) return void (message.textContent = "Select a product.");
+        if (!/^\d+$/.test(quantity) || Number(quantity) < 1) {
+            return void (message.textContent = "Quantity must be a whole number of at least 1.");
+        }
+
+        const isEditing = editingLine !== null;
+        const base = API + "/sales/" + encodeURIComponent(activeSale.transno) + "/details";
+        saveButton.disabled = true;
+        try {
+            const response = await fetch(isEditing ? base + "/" + encodeURIComponent(prodcode) : base, {
+                method: isEditing ? "PUT" : "POST",
+                headers: customerHeaders(),
+                body: JSON.stringify(isEditing ? { quantity } : { prodcode, quantity })
+            });
+            const data = await response.json();
+            if (!response.ok) {
+                message.textContent = data.error || "Unable to save line item.";
+                return;
+            }
+            closeLineItemModal();
+            await Promise.all([loadSaleLines(), loadSales(salesPage)]);
+        } catch (error) {
+            console.error("Save line item error:", error);
+            message.textContent = "Unable to connect to the server.";
+        } finally {
+            saveButton.disabled = false;
+        }
+    }
+
+    // ----- Delete / Restore Line Item -----
+
+    function openLineAction(line, action) {
+        if (!activeSale) return;
+        if (action === "delete" && !hasSalesRight("sales_detail_delete")) return;
+        if (action === "restore" && !isAdminRole()) return;
+        pendingLineAction = { prodcode: line.prodcode, action };
+        const isRestore = action === "restore";
+        const label = `${lineProductLabel(line)} (Qty ${formatQuantity(line.quantity)})`;
+        document.getElementById("lineActionTitle").textContent = isRestore ? "Restore line item?" : "Delete line item?";
+        document.getElementById("lineActionDescription").textContent = isRestore
+            ? `${label} will become Active again and count toward the sale total.`
+            : `${label} will be marked Inactive and no longer counted in the sale total. You can restore it later.`;
+        document.getElementById("lineActionMessage").textContent = "";
+        const confirmButton = document.getElementById("confirmLineActionBtn");
+        confirmButton.textContent = isRestore ? "Restore" : "Delete";
+        confirmButton.classList.toggle("restore", isRestore);
+        confirmButton.disabled = false;
+        document.getElementById("lineActionModal").classList.remove("hidden");
+    }
+
+    function closeLineAction() {
+        pendingLineAction = null;
+        document.getElementById("lineActionModal").classList.add("hidden");
+    }
+
+    async function submitLineAction() {
+        if (!pendingLineAction || !activeSale) return;
+        const { prodcode, action } = pendingLineAction;
+        const confirmButton = document.getElementById("confirmLineActionBtn");
+        const message = document.getElementById("lineActionMessage");
+        confirmButton.disabled = true;
+        try {
+            const path = API + "/sales/" + encodeURIComponent(activeSale.transno) + "/details/" +
+                encodeURIComponent(prodcode) + (action === "restore" ? "/restore" : "");
+            const response = await fetch(path, {
+                method: action === "restore" ? "POST" : "DELETE",
+                headers: customerHeaders()
+            });
+            const data = await response.json();
+            if (!response.ok) {
+                message.textContent = data.error || `Unable to ${action} line item.`;
+                return;
+            }
+            closeLineAction();
+            await Promise.all([loadSaleLines(), loadSales(salesPage)]);
+        } catch (error) {
+            console.error("Line item " + action + " error:", error);
+            message.textContent = "Unable to connect to the server.";
+        } finally {
+            confirmButton.disabled = false;
+        }
+    }
+
+    const closeOnOverlay = (id, close) => document.getElementById(id).addEventListener("click", event => {
+        if (event.target === event.currentTarget) close();
+    });
+    document.getElementById("closeSaleDetailsBtn").addEventListener("click", closeSaleDetails);
+    closeOnOverlay("saleDetailsModal", closeSaleDetails);
+    document.querySelectorAll("[data-line-status]").forEach(button => button.addEventListener("click", () => {
+        activeLineStatus = button.dataset.lineStatus;
+        loadSaleLines();
+    }));
+    document.getElementById("addLineBtn").addEventListener("click", () => openLineItemModal());
+    document.getElementById("closeLineItemBtn").addEventListener("click", closeLineItemModal);
+    document.getElementById("cancelLineItemBtn").addEventListener("click", closeLineItemModal);
+    closeOnOverlay("lineItemModal", closeLineItemModal);
+    document.getElementById("lineProduct").addEventListener("change", updateLinePriceHint);
+    document.getElementById("lineQuantity").addEventListener("input", updateLinePriceHint);
+    document.getElementById("lineItemForm").addEventListener("submit", submitLineItem);
+    document.getElementById("confirmLineActionBtn").addEventListener("click", submitLineAction);
+    document.getElementById("cancelLineActionBtn").addEventListener("click", closeLineAction);
+    document.getElementById("closeLineActionBtn").addEventListener("click", closeLineAction);
+    closeOnOverlay("lineActionModal", closeLineAction);
 
     function setPageEmptyState(page, isEmpty) {
         const cfg = TABLE_PAGES[page];
