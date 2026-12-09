@@ -410,10 +410,10 @@
     <div class="users-table-wrap">
         <table class="users-table">
             <thead>
-                <tr><th>Transaction No.</th><th>Sale Date</th><th>Customer</th><th>Salesperson</th></tr>
+                <tr><th>Transaction No.</th><th>Sale Date</th><th>Customer</th><th>Salesperson</th><th class="numeric-cell">Total</th><th id="salesActionHeader" class="hidden">Action</th></tr>
             </thead>
             <tbody id="salesTableBody">
-                <tr><td colspan="4" class="users-table-state">Open Sales to load transactions.</td></tr>
+                <tr><td colspan="6" class="users-table-state">Open Sales to load transactions.</td></tr>
             </tbody>
         </table>
     </div>
@@ -535,6 +535,87 @@
             <button type="submit" class="primary-modal-btn" id="saleSubmitBtn">Create Sale</button>
             <p class="form-message error" id="saleMessage" role="alert"></p>
         </form>
+    </div>
+</div>
+
+<div class="modal-overlay hidden price-history-overlay" id="saleDetailsModal">
+    <section class="price-history-card" role="dialog" aria-modal="true" aria-labelledby="saleDetailsTitle">
+        <button type="button" class="modal-close-btn" id="closeSaleDetailsBtn" aria-label="Close">&times;</button>
+        <div class="price-history-heading">
+            <div>
+                <h2 id="saleDetailsTitle">Sale Details</h2>
+                <p id="saleDetailsSubtitle"></p>
+            </div>
+        </div>
+        <p class="form-message error" id="saleDetailsMessage" role="alert"></p>
+        <div class="price-history-tabs">
+            <div class="price-status-filter" role="group" aria-label="Filter line items">
+                <button type="button" class="active" data-line-status="active" aria-pressed="true">Active (0)</button>
+                <button type="button" data-line-status="inactive" aria-pressed="false">Inactive (0)</button>
+                <button type="button" data-line-status="all" aria-pressed="false">All (0)</button>
+            </div>
+            <button type="button" class="price-add-btn hidden" id="addLineBtn">+ Add Line</button>
+        </div>
+        <div class="price-history-table-wrap">
+            <table class="price-history-table sale-lines-table">
+                <thead>
+                    <tr>
+                        <th>Product</th>
+                        <th class="numeric-cell">Qty</th>
+                        <th class="numeric-cell">Unit Price</th>
+                        <th class="numeric-cell">Line Total</th>
+                        <th>Status</th>
+                        <th>Stamp</th>
+                        <th id="saleLinesActionHeader" class="hidden">Action</th>
+                    </tr>
+                </thead>
+                <tbody id="saleLinesBody"></tbody>
+            </table>
+        </div>
+        <p class="sale-lines-total">Total: <strong id="saleLinesTotal">&#8369;0.00</strong></p>
+    </section>
+</div>
+
+<div class="modal-overlay hidden price-editor-overlay" id="lineItemModal">
+    <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="lineItemTitle">
+        <button type="button" class="modal-close-btn" id="closeLineItemBtn" aria-label="Close">&times;</button>
+        <h2 class="modal-title-main" id="lineItemTitle">Add Line Item</h2>
+        <p class="modal-subtitle">Product and quantity.</p>
+        <form id="lineItemForm">
+            <p class="form-message error" id="lineItemMessage" role="alert"></p>
+            <div class="form-group">
+                <label for="lineTransNo">Transaction Number</label>
+                <input type="text" id="lineTransNo" readonly required>
+            </div>
+            <div class="form-group">
+                <label for="lineProduct">Product</label>
+                <select id="lineProduct" required>
+                    <option value="">Select a product</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="lineQuantity">Quantity</label>
+                <input type="number" id="lineQuantity" min="1" max="99999999" step="1" value="1" required>
+                <small class="line-price-hint" id="linePriceHint" aria-live="polite"></small>
+            </div>
+            <div class="customer-confirm-actions">
+                <button type="button" id="cancelLineItemBtn">Cancel</button>
+                <button type="submit" class="customer-confirm-submit restore" id="saveLineItemBtn">Save Line</button>
+            </div>
+        </form>
+    </section>
+</div>
+
+<div class="modal-overlay hidden price-action-overlay" id="lineActionModal">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="lineActionTitle">
+        <button type="button" class="modal-close-btn" id="closeLineActionBtn" aria-label="Close">&times;</button>
+        <h2 class="modal-title-main" id="lineActionTitle"></h2>
+        <p class="modal-subtitle" id="lineActionDescription"></p>
+        <p class="form-message error" id="lineActionMessage" role="alert"></p>
+        <div class="customer-confirm-actions">
+            <button type="button" id="cancelLineActionBtn">Cancel</button>
+            <button type="button" class="customer-confirm-submit" id="confirmLineActionBtn"></button>
+        </div>
     </div>
 </div>
 

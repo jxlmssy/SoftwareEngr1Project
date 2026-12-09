@@ -307,6 +307,14 @@ body { font-family: 'Inter Variable', 'Inter', sans-serif; background-color: #0b
 .price-row-btn.delete { border-color: #c66; color: #a22; }
 .price-row-btn.restore { border-color: #288a49; color: #237b40; }
 .price-editor-overlay { z-index: 1200; }
+.sale-lines-table { min-width: 760px; }
+.users-table .numeric-cell { text-align: right; white-space: nowrap; }
+.sale-lines-table .numeric-cell { text-align: right; white-space: nowrap; }
+.sale-lines-table tr.inactive-row td { background: #f7f7f7; }
+.sale-lines-total { margin: 10px 4px 0; text-align: right; color: #202124; font-size: 13px; }
+.line-price-hint { display: block; margin-top: 6px; color: #5f6368; font-size: 12px; }
+.line-price-hint.warning { color: #a50f0f; }
+#lineProduct:disabled { background: #f1f1f4; color: #555; cursor: not-allowed; }
 .price-currency-input { position: relative; display: block; }
 .price-currency-input input { padding-left: 28px; }
 .price-currency-symbol { position: absolute; z-index: 1; top: 50%; left: 13px; color: #777b8d; font-size: 13px; font-weight: 400; transform: translateY(-50%); pointer-events: none; }
