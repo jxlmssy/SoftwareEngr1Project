@@ -525,7 +525,8 @@ function updateProductActionVisibility() {
             if (!tablePagesLoaded.sales) loadSales(1);
         } else if (page === "reports") {
             openReports();
-        } else if (TABLE_PAGES[page] && !tablePagesLoaded[page]) {
+        } else if (page !== "customers" && TABLE_PAGES[page] && !tablePagesLoaded[page]) {
+            // Customers is rendered by loadCustomers below (with actions and balance)
             loadTablePage(page);
         }
 
@@ -588,6 +589,8 @@ function updateStatusFilter(filterId, status, counts) {
     });
 }
 
+const customerColumnCount = () => currentUserModules.has(4) ? 8 : 7;
+
 async function loadCustomers(page) {
     const requestNo = ++customerRequest;
     customerLastRequestedAt = Date.now();
@@ -601,13 +604,13 @@ async function loadCustomers(page) {
         page
     });
     setCustomerEmptyState(false);
-    if (!tbody.children.length) setTableState(tbody, "Loading...", 7);
+    if (!tbody.children.length) setTableState(tbody, "Loading...", customerColumnCount());
     updateCustomerActionVisibility();
     try {
         const res = await fetch(API + "/customer?" + params, { headers: customerHeaders() });
         const data = await res.json();
         if (requestNo !== customerRequest) return;
-        if (!res.ok) return setTableState(tbody, data.error || "Unable to load data.", 7);
+        if (!res.ok) return setTableState(tbody, data.error || "Unable to load data.", customerColumnCount());
         updateStatusFilter("customerStatusFilter", params.get("status"), data.counts);
 
         customerPage = data.page;
@@ -623,9 +626,12 @@ async function loadCustomers(page) {
                 tbody.replaceChildren();
                 return;
             }
-            return setTableState(tbody, "No records found.", 7);
+            return setTableState(tbody, "No records found.", customerColumnCount());
         }
 
+        // The server only sends balances to users who can also see Sales
+        const showBalance = data.rows.some(c => c.balance !== undefined);
+        customerEl("customerBalanceHeader").classList.toggle("hidden", !showBalance);
         tbody.replaceChildren(...data.rows.map(c => {
             const tr = document.createElement("tr");
             tr.classList.toggle("inactive-row", Boolean(c.is_deleted));
@@ -646,7 +652,11 @@ async function loadCustomers(page) {
             if (!action.childElementCount) action.classList.add("hidden");
             tr.append(
                 createUserCell(c.custno), createUserCell(c.custname),
-                createUserCell(c.address), createUserCell(c.payterm),
+                createUserCell(c.address), createUserCell(c.payterm));
+            if (showBalance) {
+                tr.append(createUserCell(formatMoney(c.balance || 0), c.balance > 0 ? "balance-due" : ""));
+            }
+            tr.append(
                 statusCell(c.is_deleted ? "inactive" : "active"),
                 createUserCell(fmtStamp(c.stamp),
                     `stamp-cell${c.is_deleted ? " inactive-stamp-cell" : ""}`), action
@@ -658,7 +668,7 @@ async function loadCustomers(page) {
         if (requestNo !== customerRequest) return;
         console.error("Load customers error:", err);
         if (!tbody.children.length || tbody.querySelector(".users-table-state")) {
-            setTableState(tbody, "Unable to connect to the server.", 7);
+            setTableState(tbody, "Unable to connect to the server.", customerColumnCount());
         }
         showConnectionError("customers", () => loadCustomers(page));
     }
@@ -2175,8 +2185,62 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         return currentUserModules.has(4) && currentUserRights.has(right);
     }
 
+    function salesRowButton(label, variant, onClick) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "user-action-btn" + (variant ? " " + variant : "");
+        button.textContent = label;
+        button.addEventListener("click", onClick);
+        return button;
+    }
+
+    const PAYMENT_LABELS = {
+        unpaid: "Unpaid", partial: "Partial", overdue: "Overdue", paid: "Paid", overpaid: "Overpaid"
+    };
+
+    // Pill with a coloured dot, e.g. "• Overdue"
+    function paymentPill(status) {
+        const pill = document.createElement("span");
+        pill.className = "payment-pill " + status;
+        pill.textContent = PAYMENT_LABELS[status] || status;
+        return pill;
+    }
+
+    // Payment column (active sales only): status pill and a short note such
+    // as "66% paid" or "Due in 18 days". Inactive sales show a dash.
+    function salePaymentCell(sale) {
+        const cell = document.createElement("td");
+        cell.className = "sale-payment-cell";
+        if (sale.is_deleted || !sale.payment_status) {
+            cell.textContent = "—";
+            cell.classList.add("payment-none");
+            return cell;
+        }
+        const line = document.createElement("div");
+        line.className = "payment-line";
+        line.append(paymentPill(sale.payment_status));
+        if (sale.payment_note) {
+            const note = document.createElement("span");
+            note.className = "payment-note";
+            note.textContent = sale.payment_note;
+            line.append(note);
+        }
+        cell.append(line);
+        return cell;
+    }
+
+    // Grey when settled, red when money is owed, blue when overpaid (credit)
+    function balanceClass(sale) {
+        if (sale.is_deleted) return "";
+        if (sale.balance > 0) return "balance-due";
+        if (sale.balance < 0) return "balance-credit";
+        return "balance-zero";
+    }
+
+    let salesPaymentFilter = "all";
+
     function salesColumnCount() {
-        return hasSalesRight("sales_detail_view") ? 7 : 6;
+        return 9;
     }
 
     async function loadSales(page) {
@@ -2184,11 +2248,10 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         const tbody = document.getElementById("salesTableBody");
         const search = document.getElementById("salesSearch").value.trim();
         document.getElementById("newSaleBtn").classList.toggle("hidden", !canUseSalesRight());
-        document.getElementById("salesActionHeader").classList.toggle("hidden", !hasSalesRight("sales_detail_view"));
         setTableState(tbody, "Loading...", salesColumnCount());
         try {
             const status = document.getElementById("salesStatus").value;
-            const params = new URLSearchParams({ search, status, page: String(page) });
+            const params = new URLSearchParams({ search, status, payment: salesPaymentFilter, page: String(page) });
             const response = await fetch(API + "/sales?" + params, { headers: customerHeaders() });
             const data = await response.json();
             if (requestNo !== salesRequest) return;
@@ -2217,19 +2280,21 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
                     createUserCell(sale.customer_name),
                     createUserCell(sale.salesperson_name),
                     createUserCell(formatMoney(sale.sale_total || 0)),
-                    statusCell(sale.is_deleted ? "inactive" : "active")
+                    createUserCell(formatMoney(sale.balance || 0), balanceClass(sale)),
+                    statusCell(sale.is_deleted ? "inactive" : "active"),
+                    salePaymentCell(sale)
                 );
-                if (hasSalesRight("sales_detail_view")) {
-                    const action = document.createElement("td");
-                    action.className = "user-actions-cell";
-                    const details = document.createElement("button");
-                    details.type = "button";
-                    details.className = "user-action-btn";
-                    details.textContent = "Details";
-                    details.addEventListener("click", () => openSaleDetails(sale));
-                    action.append(details);
-                    row.append(action);
+                const action = document.createElement("td");
+                action.className = "user-actions-cell";
+                // Inactive sales have no Payment button. It is highlighted while money is owed.
+                if (!sale.is_deleted) {
+                    action.append(salesRowButton("Payment", sale.balance > 0 ? "payment-due" : "payment-settled",
+                        () => openSalePayments(sale)));
                 }
+                if (hasSalesRight("sales_detail_view")) {
+                    action.append(salesRowButton("Details", "", () => openSaleDetails(sale)));
+                }
+                row.append(action);
                 return row;
             }));
         } catch (error) {
@@ -2311,6 +2376,11 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             document.getElementById("saleModal").classList.add("hidden");
             document.getElementById("salesStatus").value = "active";
             updateStatusFilter("salesStatusFilter", "active");
+            salesPaymentFilter = "all";
+            document.querySelectorAll("#salesPaymentFilter [data-payment]").forEach(button => {
+                button.classList.toggle("active", button.dataset.payment === "all");
+                button.setAttribute("aria-pressed", String(button.dataset.payment === "all"));
+            });
             tablePagesLoaded.sales = false;
             await loadSales(1);
         } catch (error) {
@@ -2338,6 +2408,17 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         if (!button) return;
         document.getElementById("salesStatus").value = button.dataset.status;
         updateStatusFilter("salesStatusFilter", button.dataset.status);
+        loadSales(1);
+    });
+    document.getElementById("salesPaymentFilter").addEventListener("click", event => {
+        const chip = event.target.closest("[data-payment]");
+        if (!chip) return;
+        salesPaymentFilter = chip.dataset.payment;
+        document.querySelectorAll("#salesPaymentFilter [data-payment]").forEach(button => {
+            const selected = button === chip;
+            button.classList.toggle("active", selected);
+            button.setAttribute("aria-pressed", String(selected));
+        });
         loadSales(1);
     });
     document.getElementById("salesPrev").addEventListener("click", () => loadSales(salesPage - 1));
@@ -2684,6 +2765,106 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     document.getElementById("cancelLineActionBtn").addEventListener("click", closeLineAction);
     document.getElementById("closeLineActionBtn").addEventListener("click", closeLineAction);
     closeOnOverlay("lineActionModal", closeLineAction);
+
+    // =====================================================================
+    // PAYMENT DETAILS (balance per transaction)
+    // Balance = sale Total - sum of active payments. PAID when nothing is owed.
+    // =====================================================================
+    let activePaymentSale = null;
+    let activePaymentStatus = "active";
+    let salePaymentsRequest = 0;
+
+    function setSalePaymentsState(message) {
+        const row = document.createElement("tr");
+        const cell = createPriceCell(message, "price-history-state");
+        cell.colSpan = 5;
+        row.append(cell);
+        document.getElementById("salePaymentsBody").replaceChildren(row);
+    }
+
+    function openSalePayments(sale) {
+        if (!currentUserModules.has(4)) return;
+        activePaymentSale = sale.transno;
+        activePaymentStatus = "active";
+        document.getElementById("salePaymentsTitle").textContent = `Payment Details - ${sale.transno}`;
+        document.getElementById("salePaymentsSubtitle").textContent = sale.salesdate || "";
+        ["salePaymentsTotal", "salePaymentsPaid", "salePaymentsBalance"].forEach(id =>
+            document.getElementById(id).textContent = formatMoney(0));
+        document.getElementById("salePaymentsBadge").classList.add("hidden");
+        document.getElementById("salePaymentsModal").classList.remove("hidden");
+        loadSalePayments();
+    }
+
+    function closeSalePayments() {
+        salePaymentsRequest += 1;
+        activePaymentSale = null;
+        document.getElementById("salePaymentsModal").classList.add("hidden");
+    }
+
+    async function loadSalePayments() {
+        if (!activePaymentSale) return;
+        const requestId = ++salePaymentsRequest;
+        const message = document.getElementById("salePaymentsMessage");
+        message.textContent = "";
+        setSalePaymentsState("Loading payments...");
+        try {
+            const response = await fetch(
+                API + "/sales/" + encodeURIComponent(activePaymentSale) + "/payments?" +
+                    new URLSearchParams({ status: activePaymentStatus }),
+                { headers: customerHeaders() }
+            );
+            const data = await response.json();
+            if (requestId !== salePaymentsRequest) return;
+            if (!response.ok) {
+                message.textContent = data.error || "Unable to load payments.";
+                setSalePaymentsState(data.error || "Unable to load payments.");
+                return;
+            }
+
+            document.getElementById("salePaymentsSubtitle").textContent =
+                [data.sale.salesdate, data.sale.custno, data.sale.customer_name].filter(Boolean).join(" - ");
+            ["active", "inactive", "all"].forEach(status => {
+                const button = document.querySelector(`[data-payment-status="${status}"]`);
+                button.textContent = `${status.charAt(0).toUpperCase()}${status.slice(1)} (${data.counts[status]})`;
+                const isActive = activePaymentStatus === status;
+                button.classList.toggle("active", isActive);
+                button.setAttribute("aria-pressed", String(isActive));
+            });
+            document.getElementById("salePaymentsTotal").textContent = formatMoney(data.total);
+            document.getElementById("salePaymentsPaid").textContent = formatMoney(data.paid);
+            document.getElementById("salePaymentsBalance").textContent = formatMoney(data.balance);
+            const badge = document.getElementById("salePaymentsBadge");
+            badge.className = "payment-pill " + data.payment_status;
+            badge.textContent = PAYMENT_LABELS[data.payment_status] || data.payment_status;
+            badge.title = data.payment_note || "";
+            badge.classList.toggle("hidden", Boolean(data.sale.is_deleted));
+
+            if (!data.rows.length) return setSalePaymentsState("No payments found.");
+            document.getElementById("salePaymentsBody").replaceChildren(...data.rows.map(payment => {
+                const row = document.createElement("tr");
+                row.classList.toggle("inactive-row", Boolean(payment.is_deleted));
+                row.append(
+                    createPriceCell(payment.orno),
+                    createPriceCell(payment.paydate),
+                    createPriceCell(formatMoney(payment.amount), "numeric-cell"),
+                    createPriceStatusCell(payment.is_deleted),
+                    createPriceCell(fmtStamp(payment.stamp), "price-history-stamp")
+                );
+                return row;
+            }));
+        } catch (error) {
+            if (requestId !== salePaymentsRequest) return;
+            console.error("Load payments error:", error);
+            setSalePaymentsState("Unable to connect to the server.");
+        }
+    }
+
+    document.getElementById("closeSalePaymentsBtn").addEventListener("click", closeSalePayments);
+    closeOnOverlay("salePaymentsModal", closeSalePayments);
+    document.querySelectorAll("[data-payment-status]").forEach(button => button.addEventListener("click", () => {
+        activePaymentStatus = button.dataset.paymentStatus;
+        loadSalePayments();
+    }));
 
     // =====================================================================
     // REPORTS
