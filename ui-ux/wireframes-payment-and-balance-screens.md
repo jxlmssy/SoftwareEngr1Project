@@ -1,6 +1,6 @@
 # Wireframes Payment and Balance Screens
 <img width="2516" height="914" alt="Wireframe Sales" src="https://github.com/user-attachments/assets/8b01dd3a-63b2-4ccc-8e04-f1609d454841" />
-<img width="896" height="406" alt="Payment Details and Add Payment Dialogs" src="https://github.com/user-attachments/assets/1996afd0-9bfd-48be-89ad-41d7cf148d2f" />
+<img width="786" height="365" alt="Screenshot 2026-12-09 234301" src="https://github.com/user-attachments/assets/b738ddbb-1a13-4986-8bc6-ea5bb917395c" />
  
 # Description
 This document outlines the wireframe design and UI structure for task **[S4-UIX-02]**. It extends the Sales Management screen of the Hope, Inc. ERP system with payment tracking and balances, including the Balance column and PAID/UNPAID badges in the sales table, the Payment row action, the Payment Details dialog, and the Add Payment dialog.
