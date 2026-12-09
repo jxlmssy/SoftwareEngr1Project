@@ -521,6 +521,8 @@ function updateProductActionVisibility() {
             if (!hasFreshPageData("products", 1)) loadProducts(1);
         } else if (page === "hr") {
             if (!hasFreshPageData("hr", 1)) loadHr(1);
+        } else if (page === "sales") {
+            if (!tablePagesLoaded.sales) loadSales(1);
         } else if (TABLE_PAGES[page] && !tablePagesLoaded[page]) {
             loadTablePage(page);
         }
@@ -530,6 +532,8 @@ function updateProductActionVisibility() {
 
     let customerPage = 1, customerTimer, customerRequest = 0, editingCustno = null;
     let customerLastRequestedAt = 0;
+    let salesPage = 1, salesTimer, salesRequest = 0;
+    let saleOptions = null;
     let productPage = 1, productTimer, productRequest = 0, editingProdcode = null;
 const customerHeaders = () => ({
     "Content-Type": "application/json",
@@ -2102,16 +2106,6 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
                 
             ]
         },
-        sales: {
-            endpoint: "/sales",
-            body: "salesTableBody",
-            cols: [
-                "id", "salesdate", "custno", "empno",
-                s => statusCell(s.is_deleted ? "inactive" : "active"),
-                "stamp"
-            ]
-        }
-        
         };
         
     // Tracks which table pages have already been loaded successfully
@@ -2170,6 +2164,148 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             setTableState(tbody, "Unable to connect to the server.", cfg.cols.length);
         }
     }
+
+    function canUseSalesRight() {
+        return currentUserModules.has(4) && currentUserRights.has("sales_add");
+    }
+
+    async function loadSales(page) {
+        const requestNo = ++salesRequest;
+        const tbody = document.getElementById("salesTableBody");
+        const search = document.getElementById("salesSearch").value.trim();
+        document.getElementById("newSaleBtn").classList.toggle("hidden", !canUseSalesRight());
+        setTableState(tbody, "Loading...", 4);
+        try {
+            const params = new URLSearchParams({ search, page: String(page) });
+            const response = await fetch(API + "/sales?" + params, { headers: customerHeaders() });
+            const data = await response.json();
+            if (requestNo !== salesRequest) return;
+            if (!response.ok) {
+                tablePagesLoaded.sales = false;
+                return setTableState(tbody, data.error || "Unable to load sales.", 4);
+            }
+
+            tablePagesLoaded.sales = true;
+            salesPage = data.page || 1;
+            const pages = Math.max(Math.ceil((data.total || 0) / (data.pageSize || 20)), 1);
+            document.getElementById("salesPageInfo").textContent = `Page ${salesPage} of ${pages}`;
+            document.getElementById("salesPrev").disabled = salesPage <= 1;
+            document.getElementById("salesNext").disabled = salesPage >= pages;
+            document.getElementById("salesListToolbar").classList.toggle("hidden", pages <= 1);
+            if (salesPage !== page && data.total > 0) return loadSales(pages);
+            if (!data.rows || !data.rows.length) return setTableState(tbody, "No sales found.", 4);
+
+            tbody.replaceChildren(...data.rows.map(sale => {
+                const row = document.createElement("tr");
+                row.append(
+                    createUserCell(sale.transno),
+                    createUserCell(sale.salesdate),
+                    createUserCell(sale.customer_name),
+                    createUserCell(sale.salesperson_name)
+                );
+                return row;
+            }));
+        } catch (error) {
+            if (requestNo !== salesRequest) return;
+            console.error("Load sales error:", error);
+            tablePagesLoaded.sales = false;
+            setTableState(tbody, "Unable to connect to the server.", 4);
+            showConnectionError("sales", () => loadSales(page));
+        }
+    }
+
+    async function openSaleModal() {
+        if (!canUseSalesRight()) return;
+        const modal = document.getElementById("saleModal");
+        const message = document.getElementById("saleMessage");
+        const submit = document.getElementById("saleSubmitBtn");
+        message.textContent = "";
+        submit.disabled = true;
+        document.getElementById("saleForm").reset();
+        document.getElementById("saleTransNo").value = "";
+        const now = new Date();
+        document.getElementById("saleDate").value =
+            `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+        modal.classList.remove("hidden");
+
+        try {
+            const response = await fetch(API + "/sales/options", { headers: customerHeaders() });
+            const data = await response.json();
+            if (!response.ok) {
+                message.textContent = data.error || "Unable to load sale options.";
+                return;
+            }
+            saleOptions = data;
+            document.getElementById("saleTransNo").value = data.nextTransNo;
+            const customerSelect = document.getElementById("saleCustomer");
+            const employeeSelect = document.getElementById("saleEmployee");
+            customerSelect.replaceChildren(new Option("Select a customer", ""));
+            employeeSelect.replaceChildren(new Option("Select a salesperson", ""));
+            data.customers.forEach(customer => customerSelect.add(new Option(
+                `${customer.custno} - ${customer.custname}`, customer.custno
+            )));
+            data.employees.forEach(employee => employeeSelect.add(new Option(
+                `${employee.firstname} ${employee.lastname} (${employee.empno})`.trim(), employee.empno
+            )));
+            if (!data.customers.length || !data.employees.length) {
+                message.textContent = "An active customer and salesperson are required to create a sale.";
+                return;
+            }
+            submit.disabled = false;
+        } catch (error) {
+            console.error("Load sale options error:", error);
+            message.textContent = "Unable to connect to the server.";
+        }
+    }
+
+    document.getElementById("saleForm").addEventListener("submit", async event => {
+        event.preventDefault();
+        if (!saleOptions || !canUseSalesRight()) return;
+        const submit = document.getElementById("saleSubmitBtn");
+        const message = document.getElementById("saleMessage");
+        submit.disabled = true;
+        message.textContent = "";
+        try {
+            const response = await fetch(API + "/sales", {
+                method: "POST",
+                headers: customerHeaders(),
+                body: JSON.stringify({
+                    transno: document.getElementById("saleTransNo").value,
+                    salesdate: document.getElementById("saleDate").value,
+                    custno: document.getElementById("saleCustomer").value,
+                    empno: document.getElementById("saleEmployee").value
+                })
+            });
+            const data = await response.json();
+            if (!response.ok) {
+                message.textContent = data.error || "Unable to create sale.";
+                return;
+            }
+            document.getElementById("saleModal").classList.add("hidden");
+            tablePagesLoaded.sales = false;
+            await loadSales(1);
+        } catch (error) {
+            console.error("Create sale error:", error);
+            message.textContent = "Unable to connect to the server.";
+        } finally {
+            submit.disabled = false;
+        }
+    });
+
+    document.getElementById("newSaleBtn").addEventListener("click", openSaleModal);
+    document.getElementById("closeSaleBtn").addEventListener("click", () =>
+        document.getElementById("saleModal").classList.add("hidden"));
+    document.getElementById("saleModal").addEventListener("click", event => {
+        if (event.target === document.getElementById("saleModal")) {
+            document.getElementById("saleModal").classList.add("hidden");
+        }
+    });
+    document.getElementById("salesSearch").addEventListener("input", () => {
+        clearTimeout(salesTimer);
+        salesTimer = setTimeout(() => loadSales(1), 300);
+    });
+    document.getElementById("salesPrev").addEventListener("click", () => loadSales(salesPage - 1));
+    document.getElementById("salesNext").addEventListener("click", () => loadSales(salesPage + 1));
 
     function setPageEmptyState(page, isEmpty) {
         const cfg = TABLE_PAGES[page];
