@@ -128,24 +128,24 @@ To verify that the Department and Job Modules allow authorized users to add, vie
 
 | Test ID | Test Scenario | Status | Actual Result |
 |---|---|---|---|
-| TC-01 | View department records | Not Run | N/A |
-| TC-02 | Add a new department | Not Run | N/A |
-| TC-03 | Add a department with an empty name | Not Run | N/A |
-| TC-04 | Search for a department | Not Run | N/A |
-| TC-05 | Edit department details | Not Run | N/A |
-| TC-06 | Delete a department | Not Run | N/A |
-| TC-07 | View job records | Not Run | N/A |
-| TC-08 | Add a new job | Not Run | N/A |
-| TC-09 | Add a job with an empty title | Not Run | N/A |
-| TC-10 | Search for a job | Not Run | N/A |
-| TC-11 | Edit job details | Not Run | N/A |
-| TC-12 | Delete a job | Not Run | N/A |
+| TC-01 | View department records | Passed | 	The department records were displayed correctly. |
+| TC-02 | Add a new department | Passed | The new department was successfully added and appeared in the department list. |
+| TC-03 | Add a department with an empty name | Passed | The system prevented saving an empty department name and displayed a validation message. |
+| TC-04 | Search for a department | Passed | The matching department record appeared in the search results. |
+| TC-05 | Edit department details | Passed | The department name was successfully updated to Information Technology. |
+| TC-06 | Delete a department | Passed | The selected department was successfully deleted or marked as inactive. |
+| TC-07 | View job records | Passed | The job records were displayed correctly. |
+| TC-08 | Add a new job | Passed | The new job was successfully added and appeared in the job list. |
+| TC-09 | Add a job with an empty title | Passed | The system prevented saving an empty job title and displayed a validation message. |
+| TC-10 | Search for a job | Passed | The matching job record appeared in the search results. |
+| TC-11 | Edit job details | Passed | The job title was successfully updated to Senior Software Developer. |
+| TC-12 | Delete a job | Passed | The selected job was successfully deleted or marked as inactive. |
 
 ## 5. Bug Log
 
 | Bug ID / Issue Link | Related Test ID | Steps to Reproduce | Expected Result | Actual Result | Severity | Status |
 |---|---|---|---|---|---|---|
-| None recorded yet | — | — | — | — | — | — |
+| No bug recorded | — | — | — | — | — | — |
 
 ## 6. Notes
 
