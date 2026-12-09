@@ -403,17 +403,23 @@
             <p>Transaction tracking, revenue performance, and pipeline.</p>
         </div>
         <div class="customer-controls">
+            <div class="status-filter" id="salesStatusFilter" role="group" aria-label="Filter sales by status">
+                <button type="button" class="status-filter-button active" data-status="active" aria-pressed="true">Active (<span data-count="active">0</span>)</button>
+                <button type="button" class="status-filter-button" data-status="inactive" aria-pressed="false">Inactive (<span data-count="inactive">0</span>)</button>
+                <button type="button" class="status-filter-button" data-status="all" aria-pressed="false">All (<span data-count="all">0</span>)</button>
+            </div>
+            <input type="hidden" id="salesStatus" value="active">
             <input type="search" id="salesSearch" placeholder="Search sales..." aria-label="Search sales">
             <button type="button" class="customer-add-btn hidden" id="newSaleBtn">+ New Sale</button>
         </div>
     </div>
     <div class="users-table-wrap">
-        <table class="users-table">
+        <table class="users-table sales-table">
             <thead>
-                <tr><th>Transaction No.</th><th>Sale Date</th><th>Customer</th><th>Salesperson</th><th class="numeric-cell">Total</th><th id="salesActionHeader" class="hidden">Action</th></tr>
+                <tr><th>Transaction No.</th><th>Sale Date</th><th>Customer</th><th>Salesperson</th><th>Total</th><th>Status</th><th id="salesActionHeader" class="hidden">Action</th></tr>
             </thead>
             <tbody id="salesTableBody">
-                <tr><td colspan="6" class="users-table-state">Open Sales to load transactions.</td></tr>
+                <tr><td colspan="7" class="users-table-state">Open Sales to load transactions.</td></tr>
             </tbody>
         </table>
     </div>
@@ -572,7 +578,7 @@
                 <tbody id="saleLinesBody"></tbody>
             </table>
         </div>
-        <p class="sale-lines-total">Total: <strong id="saleLinesTotal">&#8369;0.00</strong></p>
+        <p class="sale-lines-total">Total: <strong id="saleLinesTotal">$0.00</strong></p>
     </section>
 </div>
 

@@ -308,7 +308,6 @@ body { font-family: 'Inter Variable', 'Inter', sans-serif; background-color: #0b
 .price-row-btn.restore { border-color: #288a49; color: #237b40; }
 .price-editor-overlay { z-index: 1200; }
 .sale-lines-table { min-width: 760px; }
-.users-table .numeric-cell { text-align: right; white-space: nowrap; }
 .sale-lines-table .numeric-cell { text-align: right; white-space: nowrap; }
 .sale-lines-table tr.inactive-row td { background: #f7f7f7; }
 .sale-lines-total { margin: 10px 4px 0; text-align: right; color: #202124; font-size: 13px; }
@@ -518,3 +517,15 @@ body { font-family: 'Inter Variable', 'Inter', sans-serif; background-color: #0b
 @media (max-width: 900px) {
     .connection-error-toast { left: 50%; width: calc(100vw - 32px); }
 }
+/* Sales list: fixed column widths so headers and cells line up */
+.sales-table { table-layout: fixed; }
+.sales-table th:nth-child(1), .sales-table td:nth-child(1) { width: 13%; }
+.sales-table th:nth-child(2), .sales-table td:nth-child(2) { width: 12%; }
+.sales-table th:nth-child(3), .sales-table td:nth-child(3) { width: 22%; }
+.sales-table th:nth-child(4), .sales-table td:nth-child(4) { width: 19%; }
+.sales-table th:nth-child(5), .sales-table td:nth-child(5) { width: 13%; }
+.sales-table th:nth-child(6), .sales-table td:nth-child(6) { width: 11%; }
+.sales-table th:nth-child(7), .sales-table td:nth-child(7) { width: 10%; }
+.sales-table td { overflow: hidden; text-overflow: ellipsis; }
+.sales-table td.user-actions-cell { display: table-cell; }
+.sales-table td.users-table-state { width: auto; text-align: center; }
