@@ -1492,7 +1492,21 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             tbody.replaceChildren(...data.rows.map(r => {
                 const tr = document.createElement("tr");
                 tr.classList.toggle("inactive-row", Boolean(r.is_deleted));
-                cfg.cols.forEach(c => tr.append(hrCell(c, r)));
+                cfg.cols.forEach(c => {
+                    if (cfg === HR_TABS.employee && c[1] === "empno") {
+                        const td = document.createElement("td");
+                        const profileButton = document.createElement("button");
+                        profileButton.type = "button";
+                        profileButton.className = "hr-profile-trigger";
+                        profileButton.textContent = r.empno;
+                        profileButton.setAttribute("aria-label", `View profile for ${r.firstname || ""} ${r.lastname || ""}`.trim());
+                        profileButton.addEventListener("click", () => openEmployeeProfile(r));
+                        td.append(profileButton);
+                        tr.append(td);
+                    } else {
+                        tr.append(hrCell(c, r));
+                    }
+                });
                 tr.append(statusCell(r.is_deleted ? "inactive" : "active"));
                 const stamp = createUserCell(fmtStamp(r.stamp), "hr-stamp");
                 tr.append(stamp);
@@ -1691,6 +1705,94 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         });
     }
 
+    // ---- Employee profile and job timeline ----
+    let hrProfileEmployee = null, hrProfileRequest = 0;
+
+    function profileSetText(id, value) {
+        hrEl(id).textContent = value || "—";
+    }
+
+    function openEmployeeProfile(employee) {
+        hrProfileEmployee = employee;
+        const requestId = ++hrProfileRequest;
+        profileSetText("hrProfileName", `${employee.firstname || ""} ${employee.lastname || ""}`.trim());
+        profileSetText("hrProfileEmpno", employee.empno);
+        profileSetText("hrProfileGender", employee.gender);
+        profileSetText("hrProfileBirthdate", hrDate(employee.birthdate));
+        profileSetText("hrProfileHiredate", hrDate(employee.hiredate));
+        profileSetText("hrProfileSepdate", hrDate(employee.sepdate));
+        const status = hrEl("hrProfileStatus");
+        status.textContent = employee.is_deleted ? "Inactive Employee" : "Active Employee";
+        status.classList.toggle("inactive", Boolean(employee.is_deleted));
+        hrEl("hrProfileEditBtn").classList.toggle("hidden", !hrHasRight(HR_TABS.employee.rights.edit));
+        hrEl("hrProfileJob").textContent = "—";
+        hrEl("hrProfileDepartment").textContent = "—";
+        hrEl("hrProfileTimeline").replaceChildren();
+        const timelineState = hrEl("hrProfileTimelineState");
+        timelineState.classList.remove("error");
+        timelineState.textContent = "";
+        hrEl("hrProfileModal").classList.remove("hidden");
+
+        if (!hrHasRight("hr_jobhist_view")) {
+            timelineState.textContent = "You don't have permission to view this employee's job timeline.";
+            return;
+        }
+        if (employee.is_deleted) {
+            timelineState.textContent = "Job history is only available for active employees.";
+            return;
+        }
+
+        timelineState.textContent = "Loading job timeline...";
+        Promise.all([
+            hrLoadLookups(),
+            fetch(API + "/employee/" + hrEnc(employee.empno) + "/jobhistory?status=active", { headers: customerHeaders() })
+        ]).then(async ([, res]) => {
+            const data = await res.json();
+            if (requestId !== hrProfileRequest || hrProfileEmployee !== employee) return;
+            if (!res.ok) throw new Error(data.error || "Unable to load job timeline.");
+            const rows = data.rows || [];
+            timelineState.textContent = rows.length ? "" : "No job history.";
+            if (!rows.length) return;
+            const current = rows[0];
+            hrEl("hrProfileJob").textContent = `${current.jobcode} - ${current.jobdesc || hjLookup.job.get(current.jobcode) || ""}`.replace(/ - $/, "");
+            hrEl("hrProfileDepartment").textContent = `${current.deptcode} - ${current.deptname || hjLookup.dept.get(current.deptcode) || ""}`.replace(/ - $/, "");
+            hrEl("hrProfileTimeline").replaceChildren(...rows.map((entry, index) => {
+                const item = document.createElement("li");
+                const heading = document.createElement("div");
+                heading.className = "hr-profile-timeline-heading";
+                const job = document.createElement("strong");
+                job.textContent = `${entry.jobcode} - ${entry.jobdesc || hjLookup.job.get(entry.jobcode) || ""}`.replace(/ - $/, "");
+                heading.append(job);
+                if (index === 0) {
+                    const badge = document.createElement("span");
+                    badge.className = "hr-profile-current-badge";
+                    badge.textContent = "Current";
+                    heading.append(badge);
+                }
+                const date = document.createElement("span");
+                date.textContent = hrDate(entry.effdate);
+                const department = document.createElement("span");
+                department.className = "hr-profile-timeline-department";
+                department.textContent = `Department: ${entry.deptcode} - ${entry.deptname || hjLookup.dept.get(entry.deptcode) || ""}`.replace(/ - $/, "");
+                const salary = document.createElement("span");
+                salary.textContent = `Salary: ${entry.salary == null ? "—" : hrMoney.format(Number(entry.salary))}`;
+                item.append(heading, date, department, salary);
+                return item;
+            }));
+        }).catch(err => {
+            if (requestId !== hrProfileRequest || hrProfileEmployee !== employee) return;
+            console.error("Load employee profile error:", err);
+            timelineState.textContent = err.message || "Unable to load job timeline.";
+            timelineState.classList.add("error");
+        });
+    }
+
+    function closeEmployeeProfile() {
+        hrProfileRequest += 1;
+        hrProfileEmployee = null;
+        hrEl("hrProfileModal").classList.add("hidden");
+    }
+
     // ---- Job History (opened from the Employees tab "History" button) ----
     let hjEmp = null, hjStatus = "active", hjRequest = 0;
     const hjLookup = { jobs: [], depts: [], job: new Map(), dept: new Map() };
@@ -1887,6 +1989,17 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     hrEl("closeHrHistoryBtn").addEventListener("click", closeJobHistory);
     hrEl("hrHistoryModal").addEventListener("click", e => { if (e.target === hrEl("hrHistoryModal")) closeJobHistory(); });
     hrEl("hrHistoryAddBtn").addEventListener("click", () => hjOpenForm());
+    hrEl("closeHrProfileBtn").addEventListener("click", closeEmployeeProfile);
+    hrEl("hrProfileModal").addEventListener("click", e => { if (e.target === hrEl("hrProfileModal")) closeEmployeeProfile(); });
+    hrEl("hrProfileEditBtn").addEventListener("click", () => {
+        const employee = hrProfileEmployee;
+        if (!employee || !hrHasRight(HR_TABS.employee.rights.edit)) return;
+        closeEmployeeProfile();
+        hrOpenEntityForm(HR_TABS.employee, employee);
+    });
+    document.addEventListener("keydown", e => {
+        if (e.key === "Escape" && !hrEl("hrProfileModal").classList.contains("hidden")) closeEmployeeProfile();
+    });
     document.querySelectorAll("[data-hist-status]").forEach(btn => btn.addEventListener("click", () => {
         hjStatus = btn.dataset.histStatus;
         loadJobHistory();
