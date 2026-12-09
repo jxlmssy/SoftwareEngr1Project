@@ -1437,6 +1437,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     }
 
     function hrRenderHead(cfg) {
+        hrEl("hrTableHead").closest("table").classList.toggle("employee-table", cfg === HR_TABS.employee);
         const tr = document.createElement("tr");
         const titles = [...cfg.cols.map(c => c[0]), "Status", "Stamp", "Actions"];
         titles.forEach((title, i) => {
