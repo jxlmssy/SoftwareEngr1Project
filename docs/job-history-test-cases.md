@@ -86,18 +86,18 @@ To verify that the Job History Module correctly saves and displays employee job 
 
 | Test ID | Test Scenario | Status | Actual Result |
 |---|---|---|---|
-| TC-01 | View Employee Job History | Not Run | Not yet tested |
-| TC-02 | Add a New Job History Record | Not Run | Not yet tested |
-| TC-03 | Verify Effective Date | Not Run | Not yet tested |
-| TC-04 | Verify Salary | Not Run | Not yet tested |
-| TC-05 | Verify Employee Association | Not Run | Not yet tested |
-| TC-06 | Verify Job and Department Information | Not Run | Not yet tested |
+| TC-01 | View Employee Job History | Passed | The job history records of the selected employee were displayed correctly. |
+| TC-02 | Add a New Job History Record | Passed | The new job history record was successfully saved and associated with the selected employee. |
+| TC-03 | Verify Effective Date | Passed | The Effective Date was saved and displayed correctly. |
+| TC-04 | Verify Salary | Passed | The Salary was saved and displayed correctly. |
+| TC-05 | Verify Employee Association | Passed | The saved job history appeared under the correct employee. |
+| TC-06 | Verify Job and Department Information | Passed | The selected Job and Department were saved and displayed correctly. |
 
 ## 5. Bug Log
 
 | Bug ID | Description | Status |
 |---|---|---|
-| N/A | No bugs recorded yet. | N/A |
+| N/A | No bugs recorded. | N/A |
 
 ## 6. Notes
 
