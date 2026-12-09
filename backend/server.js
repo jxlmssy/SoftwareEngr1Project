@@ -213,8 +213,14 @@ app.get("/api/test", async (req, res) => {
 app.post("/api/register", async (req, res) => {
     const { email, password } = req.body;
  
-    if (!email || !password) return res.status(400).json({ error: "Email and password are required." });
-    if (password.length < 8) return res.status(400).json({ error: "Password must be at least 8 characters." });
+    if (!email || typeof password !== "string" || !password) {
+        return res.status(400).json({ error: "Email and password are required." });
+    }
+    if (password.length < 6 || !/[0-9]/.test(password) || !/[A-Z]/.test(password)) {
+        return res.status(400).json({
+            error: "Password must be at least 6 characters and include at least one number and one uppercase letter."
+        });
+    }
  
     try {
         const { data, error } = await authClient.auth.signUp({

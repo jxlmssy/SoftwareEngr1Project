@@ -351,6 +351,10 @@ async function applyModuleAccess(userDetails) {
     });
     updateCustomerActionVisibility();
     updateProductActionVisibility();
+    invalidatePageData("hr");
+    if (!document.getElementById("hrView").classList.contains("hidden")) {
+        loadHr(hrPage);
+    }
     return allowed.has(1);
 }
 
@@ -494,6 +498,13 @@ function updateProductActionVisibility() {
 
     function rememberPageData(key) {
         pageDataCache.set(key, Date.now());
+    }
+
+    function invalidatePageData(page) {
+        const prefix = `["${page}",`;
+        for (const key of pageDataCache.keys()) {
+            if (key.startsWith(prefix)) pageDataCache.delete(key);
+        }
     }
 
     // Use the permissions loaded at login; do not delay navigation with a refresh request.
@@ -1437,6 +1448,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     }
 
     function hrRenderHead(cfg) {
+        hrEl("hrTableHead").closest("table").classList.toggle("employee-table", cfg === HR_TABS.employee);
         const tr = document.createElement("tr");
         const titles = [...cfg.cols.map(c => c[0]), "Status", "Stamp", "Actions"];
         titles.forEach((title, i) => {
@@ -2785,6 +2797,52 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     const resendRegistrationMessage = document.getElementById("resendRegistrationMessage");
     let pendingConfirmationEmail = "";
 
+    function signupPasswordRequirements(password, confirmation) {
+        return {
+            length: password.length >= 6,
+            number: /[0-9]/.test(password),
+            uppercase: /[A-Z]/.test(password),
+            match: confirmation.length > 0 && password === confirmation
+        };
+    }
+
+    function updateSignupPasswordFeedback() {
+        const passwordInput = document.getElementById("registerPassword");
+        const confirmationInput = document.getElementById("confirmPassword");
+        const password = passwordInput.value;
+        const confirmation = confirmationInput.value;
+        const requirements = signupPasswordRequirements(password, confirmation);
+        document.querySelectorAll(".password-requirements [data-password-rule]").forEach(rule => {
+            rule.classList.toggle("met", requirements[rule.dataset.passwordRule]);
+        });
+
+        if (password) {
+            const passwordError = !requirements.length
+                ? "Use at least 6 characters."
+                : !requirements.number
+                    ? "Include at least one number (0-9)."
+                    : !requirements.uppercase
+                        ? "Include at least one uppercase letter (A-Z)."
+                        : "";
+            if (passwordError) setFieldError("registerPassword", "registerPasswordError", passwordError);
+            else setFieldValid("registerPassword", "registerPasswordError");
+        } else {
+            clearFieldError("registerPassword", "registerPasswordError");
+            passwordInput.classList.remove("valid");
+        }
+
+        if (confirmation) {
+            if (requirements.match) setFieldValid("confirmPassword", "confirmPasswordError");
+            else setFieldError("confirmPassword", "confirmPasswordError", "Passwords do not match.");
+        } else {
+            clearFieldError("confirmPassword", "confirmPasswordError");
+            confirmationInput.classList.remove("valid");
+        }
+    }
+
+    document.getElementById("registerPassword").addEventListener("input", updateSignupPasswordFeedback);
+    document.getElementById("confirmPassword").addEventListener("input", updateSignupPasswordFeedback);
+
     // Validates email, password and confirmation, then calls /register.
     // New accounts typically wait for admin approval before they can log in.
     document.getElementById("registerForm").addEventListener("submit", async e => {
@@ -2807,15 +2865,20 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             setFieldValid("registerEmail", "registerEmailError");
         }
 
-        if (!pwd || pwd.length < 8) {
-            setFieldError("registerPassword", "registerPasswordError", "Min 8 characters required.");
+        const passwordRequirements = signupPasswordRequirements(pwd, cpwd);
+        if (!passwordRequirements.length || !passwordRequirements.number || !passwordRequirements.uppercase) {
+            setFieldError(
+                "registerPassword",
+                "registerPasswordError",
+                "Password must be at least 6 characters and include a number and an uppercase letter."
+            );
             valid = false;
         } else {
             setFieldValid("registerPassword", "registerPasswordError");
         }
 
-        if (pwd !== cpwd) {
-            setFieldError("confirmPassword", "confirmPasswordError", "Passwords do not match.");
+        if (!passwordRequirements.match) {
+            setFieldError("confirmPassword", "confirmPasswordError", cpwd ? "Passwords do not match." : "Confirm your password.");
             valid = false;
         } else {
             setFieldValid("confirmPassword", "confirmPasswordError");
@@ -2842,6 +2905,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             resendRegistrationConfirmation.classList.remove("hidden");
             document.getElementById("registerForm").reset();
             clearErrors(registerFields);
+            updateSignupPasswordFeedback();
 
         } catch (error) {
             console.error("Registration error:", error);
