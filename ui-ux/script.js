@@ -2174,7 +2174,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     }
 
     function salesColumnCount() {
-        return hasSalesRight("sales_detail_view") ? 6 : 5;
+        return hasSalesRight("sales_detail_view") ? 7 : 6;
     }
 
     async function loadSales(page) {
@@ -2185,7 +2185,8 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         document.getElementById("salesActionHeader").classList.toggle("hidden", !hasSalesRight("sales_detail_view"));
         setTableState(tbody, "Loading...", salesColumnCount());
         try {
-            const params = new URLSearchParams({ search, page: String(page) });
+            const status = document.getElementById("salesStatus").value;
+            const params = new URLSearchParams({ search, status, page: String(page) });
             const response = await fetch(API + "/sales?" + params, { headers: customerHeaders() });
             const data = await response.json();
             if (requestNo !== salesRequest) return;
@@ -2195,6 +2196,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             }
 
             tablePagesLoaded.sales = true;
+            updateStatusFilter("salesStatusFilter", status, data.counts);
             salesPage = data.page || 1;
             const pages = Math.max(Math.ceil((data.total || 0) / (data.pageSize || 20)), 1);
             document.getElementById("salesPageInfo").textContent = `Page ${salesPage} of ${pages}`;
@@ -2206,12 +2208,14 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
 
             tbody.replaceChildren(...data.rows.map(sale => {
                 const row = document.createElement("tr");
+                row.classList.toggle("inactive-row", Boolean(sale.is_deleted));
                 row.append(
                     createUserCell(sale.transno),
                     createUserCell(sale.salesdate),
                     createUserCell(sale.customer_name),
                     createUserCell(sale.salesperson_name),
-                    createUserCell(formatPeso(sale.sale_total || 0), "numeric-cell")
+                    createUserCell(formatMoney(sale.sale_total || 0)),
+                    statusCell(sale.is_deleted ? "inactive" : "active")
                 );
                 if (hasSalesRight("sales_detail_view")) {
                     const action = document.createElement("td");
@@ -2303,6 +2307,8 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
                 return;
             }
             document.getElementById("saleModal").classList.add("hidden");
+            document.getElementById("salesStatus").value = "active";
+            updateStatusFilter("salesStatusFilter", "active");
             tablePagesLoaded.sales = false;
             await loadSales(1);
         } catch (error) {
@@ -2325,6 +2331,13 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         clearTimeout(salesTimer);
         salesTimer = setTimeout(() => loadSales(1), 300);
     });
+    document.getElementById("salesStatusFilter").addEventListener("click", event => {
+        const button = event.target.closest("[data-status]");
+        if (!button) return;
+        document.getElementById("salesStatus").value = button.dataset.status;
+        updateStatusFilter("salesStatusFilter", button.dataset.status);
+        loadSales(1);
+    });
     document.getElementById("salesPrev").addEventListener("click", () => loadSales(salesPage - 1));
     document.getElementById("salesNext").addEventListener("click", () => loadSales(salesPage + 1));
 
@@ -2334,8 +2347,8 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     // latest price on or before the sale date. Line Total = Qty x Unit Price,
     // and the sale Total is the sum of the active line totals.
     // =====================================================================
-    const pesoFormat = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" });
-    const formatPeso = amount => amount == null ? "No price" : pesoFormat.format(Number(amount));
+    const moneyFormat = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+    const formatMoney = amount => amount == null ? "No price" : moneyFormat.format(Number(amount));
     const formatQuantity = quantity => Number(quantity).toLocaleString("en-US", { maximumFractionDigits: 2 });
     const isAdminRole = () => ["admin", "superadmin"].includes(currentUserRole);
 
@@ -2362,7 +2375,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         activeLineStatus = "active";
         document.getElementById("saleDetailsTitle").textContent = `Sale Details - ${sale.transno}`;
         document.getElementById("saleDetailsSubtitle").textContent = sale.salesdate || "";
-        document.getElementById("saleLinesTotal").textContent = formatPeso(0);
+        document.getElementById("saleLinesTotal").textContent = formatMoney(0);
         document.getElementById("addLineBtn").classList.add("hidden");
         document.getElementById("saleDetailsModal").classList.remove("hidden");
         loadSaleLines();
@@ -2406,7 +2419,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
                 button.classList.toggle("active", isActive);
                 button.setAttribute("aria-pressed", String(isActive));
             });
-            document.getElementById("saleLinesTotal").textContent = formatPeso(data.total);
+            document.getElementById("saleLinesTotal").textContent = formatMoney(data.total);
             const saleIsActive = !data.sale.is_deleted;
             document.getElementById("addLineBtn").classList.toggle(
                 "hidden", !saleIsActive || !hasSalesRight("sales_detail_add"));
@@ -2447,8 +2460,8 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         row.append(
             createPriceCell(lineProductLabel(line)),
             createPriceCell(formatQuantity(line.quantity), "numeric-cell"),
-            createPriceCell(formatPeso(line.unitprice), "numeric-cell"),
-            createPriceCell(formatPeso(line.line_total), "numeric-cell"),
+            createPriceCell(formatMoney(line.unitprice), "numeric-cell"),
+            createPriceCell(formatMoney(line.line_total), "numeric-cell"),
             createPriceStatusCell(line.is_deleted),
             createPriceCell(fmtStamp(line.stamp), "price-history-stamp"),
             actions
@@ -2534,7 +2547,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         document.getElementById("linePriceHint").textContent = "";
     }
 
-    // "Current unit price as of sale date: ₱71,300.00 x 1 = ₱71,300.00"
+    // "Current unit price as of sale date: $71,300.00 x 1 = $71,300.00"
     function updateLinePriceHint() {
         const hint = document.getElementById("linePriceHint");
         const prodcode = document.getElementById("lineProduct").value;
@@ -2552,9 +2565,9 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         }
         const quantityText = document.getElementById("lineQuantity").value.trim();
         const quantity = /^\d+$/.test(quantityText) ? Number(quantityText) : null;
-        hint.textContent = `Current unit price as of sale date: ${formatPeso(product.unitprice)}` +
+        hint.textContent = `Current unit price as of sale date: ${formatMoney(product.unitprice)}` +
             (quantity && quantity >= 1
-                ? ` x ${formatQuantity(quantity)} = ${formatPeso(Math.round(product.unitprice * quantity * 100) / 100)}`
+                ? ` x ${formatQuantity(quantity)} = ${formatMoney(Math.round(product.unitprice * quantity * 100) / 100)}`
                 : "");
     }
 

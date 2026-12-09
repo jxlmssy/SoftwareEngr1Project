@@ -1313,6 +1313,11 @@ app.get("/api/sales", requireAuth, requirePasswordSet, requireModule(4), async (
     const search = String(req.query.search || "").replace(/["\\%*(),]/g, "").trim().slice(0, 100);
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
     const pageSize = 20;
+    const status = String(req.query.status || "active");
+    if (!["active", "inactive", "all"].includes(status)) {
+        return res.status(400).json({ error: "Status must be active, inactive, or all." });
+    }
+    const isAdmin = ["admin", "superadmin"].includes(req.profile.role);
 
     try {
         let matchingCustomerNos = [];
@@ -1329,20 +1334,42 @@ app.get("/api/sales", requireAuth, requirePasswordSet, requireModule(4), async (
             matchingEmployeeNos = (employees.data || []).map(row => row.empno);
         }
 
-        let query = admin.from("sales")
-            .select("transno, salesdate, custno, empno", { count: "exact" })
-            .eq("is_deleted", false);
-        if (search) {
-            const filters = [`transno.ilike."%${search}%"`];
-            if (matchingCustomerNos.length) filters.push(`custno.in.(${matchingCustomerNos.join(",")})`);
-            if (matchingEmployeeNos.length) filters.push(`empno.in.(${matchingEmployeeNos.join(",")})`);
-            query = query.or(filters.join(","));
-        }
+        // Applies the search and status filters. isDeleted: false = active,
+        // true = inactive, null = all. Regular users only ever see active sales.
+        const applyFilters = (query, isDeleted) => {
+            if (!isAdmin || isDeleted === false) query = query.eq("is_deleted", false);
+            else if (isDeleted === true) query = query.eq("is_deleted", true);
+            if (search) {
+                const filters = [`transno.ilike."%${search}%"`];
+                if (matchingCustomerNos.length) filters.push(`custno.in.(${matchingCustomerNos.join(",")})`);
+                if (matchingEmployeeNos.length) filters.push(`empno.in.(${matchingEmployeeNos.join(",")})`);
+                query = query.or(filters.join(","));
+            }
+            return query;
+        };
+        const countSales = isDeleted =>
+            applyFilters(admin.from("sales").select("transno", { count: "exact", head: true }), isDeleted);
+
         const from = (page - 1) * pageSize;
-        const { data: rows, count, error } = await query
-            .order("transno", { ascending: false })
-            .range(from, from + pageSize - 1);
-        if (error) throw error;
+        const [rowsResult, activeCount, inactiveCount, allCount] = await Promise.all([
+            applyFilters(
+                admin.from("sales").select("transno, salesdate, custno, empno, is_deleted, stamp", { count: "exact" }),
+                status === "active" ? false : status === "inactive" ? true : null
+            )
+                .order("transno", { ascending: false })
+                .range(from, from + pageSize - 1),
+            countSales(false),
+            isAdmin ? countSales(true) : Promise.resolve({ count: 0, error: null }),
+            countSales(null)
+        ]);
+        const queryError = rowsResult.error || activeCount.error || inactiveCount.error || allCount.error;
+        if (queryError) throw queryError;
+        const { data: rows, count } = rowsResult;
+        const counts = {
+            active: activeCount.count || 0,
+            inactive: inactiveCount.count || 0,
+            all: allCount.count || 0
+        };
 
         const customerNos = [...new Set((rows || []).map(row => row.custno).filter(Boolean))];
         const employeeNos = [...new Set((rows || []).map(row => row.empno).filter(Boolean))];
@@ -1370,6 +1397,7 @@ app.get("/api/sales", requireAuth, requirePasswordSet, requireModule(4), async (
                 sale_total: saleTotals.get(row.transno) || 0
             })),
             total: count || 0,
+            counts,
             page,
             pageSize
         });
