@@ -56,3 +56,36 @@ TST-06, UIX-05) were also merged on Dec 9, ahead of their due days.
 | Chadwick (DBA) | S4-DBA-01 to DBA-06 | Audit user check (R4), migration run order, demo data and backup | None |
 | Alexa (TST) | S3 test results (#311, #313, #321 to #325), S4-TST-01 to TST-06 | Run the 60 Sprint 4 test cases and record results | Needs the final build on the live site to test |
 | Joanne (UIX) | S3-UIX revisions (#306), S4-UIX-01 to UIX-05 | Check the built screens on phone and laptop against the mockups | None |
+
+## 4. Impediment Log
+| # | Blocker | Who is affected | Owner | Status | Action taken |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 7 Developer tasks left in the final sprint, for one Developer | Whole team, Tester | Jasmine, Jixell | Closed | All 8 DEV tasks merged on Dec 9 |
+| 2 | Audit log may record the database login instead of the real user: `server.js` never sets `app.username`, which the audit trigger reads | DEV-08 audit viewer, demo | Chadwick, Jasmine | Open | Check one recent `audit_log` row; if wrong, set the username before audit-tracked writes |
+| 3 | No confirmed final demo date or course end date | Whole team | Jixell | Open | Confirm with the instructor |
+| 4 | Sales mockups not handed off yet, while DEV-01 is already built | Developer, UIX | Joanne | Closed | UIX-01 to UIX-04 handed off on Dec 9 (#307 to #318) |
+| 5 | Test cases written but not run: Sprint 4 sign-off (#335) lists all 60 cases as "Not Run" | Tester, sign-off, release | Alexa | Open | Run the cases on the live site and record Pass or Fail before the demo |
+| 6 | `.env.example` still missing; `docs/docs/S1-DBA-04.md` duplicate still on `main` | Setup, release | Jasmine, Chadwick | Open | Fix before the release (see `docs/release-checklist-and-demo-script.md`) |
+| 7 | README is out of date: Sprint 1 features only, migrations 001 to 003 only, no deployment notes | Graders, new users | Jixell | Open | Update as part of the release checklist |
+| 8 | Migration files after 003 have no `.sql` extension or run order | Anyone rebuilding the DB | Chadwick | Open | Rename in run order, or list the order in the README |
+| 9 | Developer PR titles do not carry Task IDs (for example `Feature/sales`) | SM, reviewers | Jasmine | Open | Use `[S4-DEV-00] name` in PR titles; the SM adds PRs to boards until then |
+| 10 | Most of the sprint was merged in two days (Dec 8 and 9) | Tester, burndown | Whole team | Open | Leave time for testing before the demo; no new features after the release checklist starts |
+
+## 5. Risks to Sprint 4
+- **Testing has not started.** All features are merged, but none of the 60 Sprint 4 test cases
+  has a recorded result, so bugs may show up late.
+- **The audit viewer may show the wrong user** (impediment 2), which is visible in the demo.
+- **The live site must be redeployed and checked** after the last merge, before the demo.
+
+## 6. Decisions and Actions
+| Action | Owner | Due |
+| --- | --- | --- |
+| Run the Sprint 4 test cases and record results | Alexa | Dec 11, 2026 |
+| Check and fix the audit user (impediment 2) | Chadwick, Jasmine | Dec 11, 2026 |
+| Fix bugs found in testing | Jasmine | Dec 12, 2026 |
+| Add `.env.example`, delete the duplicate doc, list the migration run order | Jasmine, Chadwick | Dec 11, 2026 |
+| Confirm the demo date; start the release checklist | Jixell | Dec 10, 2026 |
+| Update the sprint sheet with Merged status and PR links | Each member | Same day as each merge |
+
+## 7. Next Check
+Final review and retrospective (S4-SM-05): Dec 10, 2026
