@@ -2018,14 +2018,15 @@ app.get("/api/sales/:transno/payments", requireAuth, requirePasswordSet, require
     try {
         const sale = await loadSaleForDetails(req.params.transno, res);
         if (!sale) return;
-        const [payments, customer, balances] = await Promise.all([
+        const [payments, customer, balances, nextOrno] = await Promise.all([
             fetchAllRows(() => admin.from("payment")
                 .select("orno, paydate, amount, is_deleted, stamp")
                 .eq("transno", sale.transno)
                 .order("paydate", { ascending: false })
                 .order("orno", { ascending: false })),
             admin.from("customer").select("custname").eq("custno", sale.custno).maybeSingle(),
-            saleBalances([sale])
+            saleBalances([sale]),
+            nextOrNumber()
         ]);
         if (customer.error) throw customer.error;
 
@@ -2041,11 +2042,73 @@ app.get("/api/sales/:transno/payments", requireAuth, requirePasswordSet, require
             },
             rows: status === "all" ? all : all.filter(payment => payment.is_deleted === (status === "inactive")),
             counts: { active: active.length, inactive: all.length - active.length, all: all.length },
-            ...balances.get(sale.transno)
+            ...balances.get(sale.transno),
+            next_orno: nextOrno
         });
     } catch (error) {
         console.error("Sale payments error:", error);
         res.status(500).json({ error: "Unable to load payments." });
+    }
+});
+
+// Suggests the next OR number (OR + 6 digits) after the highest one in use.
+async function nextOrNumber() {
+    const { data, error } = await admin.from("payment")
+        .select("orno")
+        .like("orno", "OR%")
+        .order("orno", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+    if (error) throw error;
+    const current = data ? String(data.orno).match(/^OR(\d{6})$/i) : null;
+    const next = current ? Number(current[1]) + 1 : 1;
+    return next > 999999 ? "" : `OR${String(next).padStart(6, "0")}`;
+}
+
+// Record a payment against an active sale. Needs "sales_edit" (there are no
+// separate payment rights). The amount must be more than 0 and no more than
+// the remaining balance, so a fully paid sale cannot take new payments.
+app.post("/api/sales/:transno/payments", requireAuth, requirePasswordSet, requireRight(4, "sales_edit"), async (req, res) => {
+    const orno = text(req.body.orno).toUpperCase();
+    const paydate = text(req.body.paydate);
+    const amount = parseUnitPrice(req.body.amount);
+    if (!orno || !paydate || req.body.amount == null || String(req.body.amount).trim() === "") {
+        return res.status(400).json({ error: "OR number, payment date, and amount are required." });
+    }
+    if (!/^OR\d{6}$/.test(orno)) {
+        return res.status(400).json({ error: "OR number must be OR followed by 6 digits (e.g. OR000166)." });
+    }
+    if (!isValidEffectiveDate(paydate)) return res.status(400).json({ error: "Enter a valid payment date." });
+    if (paydate > manilaToday()) return res.status(400).json({ error: "The payment date cannot be in the future." });
+    if (amount === null) {
+        return res.status(400).json({ error: "Amount must be greater than 0 with up to two decimal places." });
+    }
+
+    try {
+        const sale = await loadSaleForDetails(req.params.transno, res);
+        if (!sale) return;
+        if (sale.is_deleted) {
+            return res.status(409).json({ error: "This sale is inactive. Restore it before recording payments." });
+        }
+        const { balance } = (await saleBalances([sale])).get(sale.transno);
+        if (balance <= 0) return res.status(409).json({ error: "This sale is already fully paid." });
+        if (amount > balance) {
+            return res.status(400).json({
+                error: `Amount cannot exceed the remaining balance of $${balance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.`
+            });
+        }
+
+        const { error } = await admin.from("payment")
+            .insert({ orno, paydate, amount, transno: sale.transno, is_deleted: false });
+        if (error) {
+            if (error.code === "23505") return res.status(409).json({ error: "That OR number is already in use." });
+            throw error;
+        }
+        const updated = (await saleBalances([sale])).get(sale.transno);
+        res.status(201).json({ message: "Payment recorded.", ...updated });
+    } catch (error) {
+        console.error("Record payment error:", error);
+        res.status(500).json({ error: "Unable to record payment." });
     }
 });
 
