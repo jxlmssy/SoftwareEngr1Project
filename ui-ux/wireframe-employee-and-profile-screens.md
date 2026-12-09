@@ -24,6 +24,7 @@ This document outlines the wireframe design and UI structure for task **[S3-UIX-
 - **Employee Data Table:** Displays columns for EMP NO (e.g., E0001–E0008), LAST NAME, FIRST NAME, GENDER (F, M), BIRTH DATE, HIRE DATE, SEP DATE (separation date, a blank line when none), STATUS (Active, Inactive), STAMP, and row-level ACTIONS.
 - **Row-Level Actions:** Active rows show History, Edit and Delete buttons. Inactive rows (E0006 Cruz and E0007 Reyes, which have a separation date) are highlighted and show only a Restore button.
 - **History Button:** Opens the employee's Job History (covered in S3-UIX-03).
+- **Employee Profile:** Clicking an employee number opens a profile dialog with available personal details, current employment, and a newest-first job timeline. The timeline and salary are shown only to users with View Job History permission; Edit Profile is shown only to users with Edit Employee permission.
  
 3. **Add Employee Dialog**
 - **Header:** Title "Add Employee" with subtext "To add employee, fill out the following." and a close (X) icon.
