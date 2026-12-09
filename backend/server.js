@@ -185,18 +185,29 @@ function requireModule(moduleId) {
 // user's saved permissions in app_metadata.permissions.
 function requireRight(moduleId, rightName) {
     return async (req, res, next) => {
-        const authUser = req.user;
-        if (!allowedModules(authUser).includes(moduleId)) {
+        if (!allowedModules(req.user).includes(moduleId)) {
             return res.status(403).json({ error: "You do not have access to this module." });
         }
-        const { data, error } = await admin.from("rights_catalogue").select("right_id")
-            .eq("right_name", rightName).eq("is_deleted", false).maybeSingle();
-        const perms = (authUser.app_metadata && authUser.app_metadata.permissions) || [];
-        if (error || !data || !perms.some(p => Number(p.module_id) === moduleId && Number(p.right_id) === Number(data.right_id))) {
+        if (!await userHasRight(req.user, moduleId, rightName)) {
             return res.status(403).json({ error: "You do not have permission to do this." });
         }
         next();
     };
+}
+
+// True when the user has the named right (from rights_catalogue) saved for the module.
+async function userHasRight(authUser, moduleId, rightName) {
+    if (!allowedModules(authUser).includes(moduleId)) return false;
+    const { data, error } = await admin.from("rights_catalogue").select("right_id")
+        .eq("right_name", rightName).eq("is_deleted", false).maybeSingle();
+    if (error || !data) return false;
+    const perms = (authUser.app_metadata && authUser.app_metadata.permissions) || [];
+    return perms.some(p => Number(p.module_id) === moduleId && Number(p.right_id) === Number(data.right_id));
+}
+
+// Restoring a sale: admins and superadmins, or anyone granted "sales_restore".
+async function canRestoreSales(req) {
+    return ["admin", "superadmin"].includes(req.profile.role) || userHasRight(req.user, 4, "sales_restore");
 }
  
 // PUBLIC / AUTH ROUTES
@@ -1332,7 +1343,8 @@ app.get("/api/sales", requireAuth, requirePasswordSet, requireModule(4), async (
     if (!["all", ...PAYMENT_STATUSES].includes(payment)) {
         return res.status(400).json({ error: "Payment must be all, unpaid, partial, overdue, paid, or overpaid." });
     }
-    const isAdmin = ["admin", "superadmin"].includes(req.profile.role);
+    // Inactive sales are only listed for users who can restore them
+    const canSeeInactive = await canRestoreSales(req);
 
     try {
         let matchingCustomerNos = [];
@@ -1352,7 +1364,7 @@ app.get("/api/sales", requireAuth, requirePasswordSet, requireModule(4), async (
         // Applies the search and status filters. isDeleted: false = active,
         // true = inactive, null = all. Regular users only ever see active sales.
         const applyFilters = (query, isDeleted) => {
-            if (!isAdmin || isDeleted === false) query = query.eq("is_deleted", false);
+            if (!canSeeInactive || isDeleted === false) query = query.eq("is_deleted", false);
             else if (isDeleted === true) query = query.eq("is_deleted", true);
             if (search) {
                 const filters = [`transno.ilike."%${search}%"`];
@@ -1370,13 +1382,14 @@ app.get("/api/sales", requireAuth, requirePasswordSet, requireModule(4), async (
         const saleColumns = "transno, salesdate, custno, empno, is_deleted, stamp";
         const [rowsResult, activeCount, inactiveCount, allCount] = await Promise.all([
             // With a payment filter, every matching sale is loaded (below) instead of one page
-            payment === "all"
+            // Users who cannot see inactive sales get an empty Inactive tab (not active rows)
+            payment === "all" && !(statusFilter === true && !canSeeInactive)
                 ? applyFilters(admin.from("sales").select(saleColumns, { count: "exact" }), statusFilter)
                     .order("transno", { ascending: false })
                     .range(from, from + pageSize - 1)
                 : Promise.resolve({ data: null, count: 0, error: null }),
             countSales(false),
-            isAdmin ? countSales(true) : Promise.resolve({ count: 0, error: null }),
+            canSeeInactive ? countSales(true) : Promise.resolve({ count: 0, error: null }),
             countSales(null)
         ]);
         const queryError = rowsResult.error || activeCount.error || inactiveCount.error || allCount.error;
@@ -1441,7 +1454,7 @@ app.get("/api/sales", requireAuth, requirePasswordSet, requireModule(4), async (
     }
 });
 
-app.get("/api/sales/options", requireAuth, requirePasswordSet, requireModule(4), async (req, res) => {
+app.get("/api/sales/options", requireAuth, requirePasswordSet, requireRight(4, "sales_add"), async (req, res) => {
     const today = manilaToday();
     try {
         const [customers, employees, nextTransNo] = await Promise.all([
@@ -1512,6 +1525,72 @@ app.post("/api/sales", requireAuth, requirePasswordSet, requireRight(4, "sales_a
     } catch (error) {
         console.error("Create sale error:", error);
         res.status(500).json({ error: "Unable to create sale." });
+    }
+});
+
+// Soft delete: the sale becomes Inactive (the database stamps it DELETE).
+// A sale with active line items or payments cannot be deleted; the database
+// trigger enforces this too, so this check just gives a clearer message.
+app.delete("/api/sales/:transno", requireAuth, requirePasswordSet, requireRight(4, "sales_delete"), async (req, res) => {
+    try {
+        const transno = req.params.transno;
+        const [lines, payments] = await Promise.all([
+            admin.from("salesdetail").select("prodcode", { count: "exact", head: true })
+                .eq("transno", transno).eq("is_deleted", false),
+            admin.from("payment").select("orno", { count: "exact", head: true })
+                .eq("transno", transno).eq("is_deleted", false)
+        ]);
+        if (lines.error || payments.error) throw lines.error || payments.error;
+        if (lines.count || payments.count) {
+            const parts = [];
+            if (lines.count) parts.push(`${lines.count} active line item${lines.count === 1 ? "" : "s"}`);
+            if (payments.count) parts.push(`${payments.count} active payment${payments.count === 1 ? "" : "s"}`);
+            return res.status(409).json({
+                error: `Cannot delete this sale while it has ${parts.join(" and ")}. Delete them first.`
+            });
+        }
+
+        const { data, error } = await admin.from("sales")
+            .update({ is_deleted: true })
+            .eq("transno", transno)
+            .eq("is_deleted", false)
+            .select("transno, stamp")
+            .maybeSingle();
+        if (error) {
+            const related = String(error.message || "").match(/(\d+) active related record\(s\) still exist/);
+            if (related) {
+                return res.status(409).json({
+                    error: `Cannot delete this sale. ${related[1]} active line item(s) or payment(s) still exist.`
+                });
+            }
+            throw error;
+        }
+        if (!data) return res.status(404).json({ error: "Active sale not found." });
+        res.json({ sale: data, message: "Sale marked inactive." });
+    } catch (error) {
+        console.error("Delete sale error:", error);
+        res.status(500).json({ error: "Unable to delete sale." });
+    }
+});
+
+// Restore: the sale becomes Active again (the database stamps it RESTORE).
+app.post("/api/sales/:transno/restore", requireAuth, requirePasswordSet, requireModule(4), async (req, res) => {
+    try {
+        if (!await canRestoreSales(req)) {
+            return res.status(403).json({ error: "You do not have permission to do this." });
+        }
+        const { data, error } = await admin.from("sales")
+            .update({ is_deleted: false })
+            .eq("transno", req.params.transno)
+            .eq("is_deleted", true)
+            .select("transno, stamp")
+            .maybeSingle();
+        if (error) throw error;
+        if (!data) return res.status(404).json({ error: "Inactive sale not found." });
+        res.json({ sale: data, message: "Sale restored." });
+    } catch (error) {
+        console.error("Restore sale error:", error);
+        res.status(500).json({ error: "Unable to restore sale." });
     }
 });
 
@@ -1873,7 +1952,7 @@ app.get("/api/sales/:transno/payments", requireAuth, requirePasswordSet, require
 
 // Active products with their unit price as of this sale's date, for the
 // Add Line Item dropdown and price hint.
-app.get("/api/sales/:transno/details/products", requireAuth, requirePasswordSet, requireModule(4), async (req, res) => {
+app.get("/api/sales/:transno/details/products", requireAuth, requirePasswordSet, requireRight(4, "sales_detail_add"), async (req, res) => {
     try {
         const sale = await loadSaleForDetails(req.params.transno, res);
         if (!sale) return;
@@ -1985,7 +2064,7 @@ app.delete("/api/sales/:transno/details/:prodcode", requireAuth, requirePassword
     }
 });
 
-app.post("/api/sales/:transno/details/:prodcode/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+app.post("/api/sales/:transno/details/:prodcode/restore", requireAuth, requirePasswordSet, requireAdmin, requireModule(4), async (req, res) => {
     try {
         const sale = await loadActiveSaleForDetails(req.params.transno, res);
         if (!sale) return;

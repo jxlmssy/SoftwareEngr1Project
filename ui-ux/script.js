@@ -2239,8 +2239,14 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
 
     let salesPaymentFilter = "all";
 
+    // Mirrors the server: admins, or anyone granted "sales_restore"
+    function canRestoreSale() {
+        return currentUserModules.has(4) &&
+            (["admin", "superadmin"].includes(currentUserRole) || currentUserRights.has("sales_restore"));
+    }
+
     function salesColumnCount() {
-        return 9;
+        return 10;
     }
 
     async function loadSales(page) {
@@ -2282,17 +2288,26 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
                     createUserCell(formatMoney(sale.sale_total || 0)),
                     createUserCell(formatMoney(sale.balance || 0), balanceClass(sale)),
                     statusCell(sale.is_deleted ? "inactive" : "active"),
-                    salePaymentCell(sale)
+                    salePaymentCell(sale),
+                    createUserCell(fmtStamp(sale.stamp), `stamp-cell${sale.is_deleted ? " inactive-stamp-cell" : ""}`)
                 );
                 const action = document.createElement("td");
                 action.className = "user-actions-cell";
-                // Inactive sales have no Payment button. It is highlighted while money is owed.
-                if (!sale.is_deleted) {
+                if (sale.is_deleted) {
+                    // Inactive sales only offer Restore
+                    if (canRestoreSale()) {
+                        action.append(salesRowButton("Restore", "restore", () => openSaleAction(sale, "restore")));
+                    }
+                } else {
+                    // Payment is highlighted while money is owed
                     action.append(salesRowButton("Payment", sale.balance > 0 ? "payment-due" : "payment-settled",
                         () => openSalePayments(sale)));
-                }
-                if (hasSalesRight("sales_detail_view")) {
-                    action.append(salesRowButton("Details", "", () => openSaleDetails(sale)));
+                    if (hasSalesRight("sales_detail_view")) {
+                        action.append(salesRowButton("Details", "", () => openSaleDetails(sale)));
+                    }
+                    if (hasSalesRight("sales_delete")) {
+                        action.append(salesRowButton("Delete", "disapprove", () => openSaleAction(sale, "delete")));
+                    }
                 }
                 row.append(action);
                 return row;
@@ -2765,6 +2780,65 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     document.getElementById("cancelLineActionBtn").addEventListener("click", closeLineAction);
     document.getElementById("closeLineActionBtn").addEventListener("click", closeLineAction);
     closeOnOverlay("lineActionModal", closeLineAction);
+
+    // ----- Delete / Restore Sale (soft delete; the database updates the stamp) -----
+
+    let pendingSaleAction = null;
+
+    function openSaleAction(sale, action) {
+        if (action === "delete" && !hasSalesRight("sales_delete")) return;
+        if (action === "restore" && !canRestoreSale()) return;
+        pendingSaleAction = { transno: sale.transno, action };
+        const isRestore = action === "restore";
+        const label = [sale.transno, sale.customer_name].filter(Boolean).join(" - ");
+        document.getElementById("saleActionTitle").textContent = isRestore ? "Restore sale?" : "Delete sale?";
+        document.getElementById("saleActionDescription").textContent = isRestore
+            ? `${label} will become Active again.`
+            : `${label} will be marked Inactive. You can restore it later.`;
+        document.getElementById("saleActionMessage").textContent = "";
+        const confirmButton = document.getElementById("confirmSaleActionBtn");
+        confirmButton.textContent = isRestore ? "Restore" : "Delete";
+        confirmButton.classList.toggle("restore", isRestore);
+        confirmButton.disabled = false;
+        document.getElementById("saleActionModal").classList.remove("hidden");
+    }
+
+    function closeSaleAction() {
+        pendingSaleAction = null;
+        document.getElementById("saleActionModal").classList.add("hidden");
+    }
+
+    async function submitSaleAction() {
+        if (!pendingSaleAction) return;
+        const { transno, action } = pendingSaleAction;
+        const confirmButton = document.getElementById("confirmSaleActionBtn");
+        const message = document.getElementById("saleActionMessage");
+        confirmButton.disabled = true;
+        message.textContent = "";
+        try {
+            const response = await fetch(
+                API + "/sales/" + encodeURIComponent(transno) + (action === "restore" ? "/restore" : ""),
+                { method: action === "restore" ? "POST" : "DELETE", headers: customerHeaders() }
+            );
+            const data = await response.json();
+            if (!response.ok) {
+                message.textContent = data.error || `Unable to ${action} sale.`;
+                return;
+            }
+            closeSaleAction();
+            await loadSales(salesPage);
+        } catch (error) {
+            console.error("Sale " + action + " error:", error);
+            message.textContent = "Unable to connect to the server.";
+        } finally {
+            confirmButton.disabled = false;
+        }
+    }
+
+    document.getElementById("confirmSaleActionBtn").addEventListener("click", submitSaleAction);
+    document.getElementById("cancelSaleActionBtn").addEventListener("click", closeSaleAction);
+    document.getElementById("closeSaleActionBtn").addEventListener("click", closeSaleAction);
+    closeOnOverlay("saleActionModal", closeSaleAction);
 
     // =====================================================================
     // PAYMENT DETAILS (balance per transaction)

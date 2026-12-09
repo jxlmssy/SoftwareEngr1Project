@@ -523,15 +523,17 @@ body { font-family: 'Inter Variable', 'Inter', sans-serif; background-color: #0b
 }
 /* Sales list: fixed column widths so headers and cells line up */
 .sales-table { table-layout: fixed; }
-.sales-table th:nth-child(1), .sales-table td:nth-child(1) { width: 10%; }
-.sales-table th:nth-child(2), .sales-table td:nth-child(2) { width: 9%; }
-.sales-table th:nth-child(3), .sales-table td:nth-child(3) { width: 14%; }
-.sales-table th:nth-child(4), .sales-table td:nth-child(4) { width: 12%; }
-.sales-table th:nth-child(5), .sales-table td:nth-child(5) { width: 9%; }
-.sales-table th:nth-child(6), .sales-table td:nth-child(6) { width: 9%; }
-.sales-table th:nth-child(7), .sales-table td:nth-child(7) { width: 14%; }
-.sales-table th:nth-child(8), .sales-table td:nth-child(8) { width: 9%; }
-.sales-table th:nth-child(9), .sales-table td:nth-child(9) { width: 14%; min-width: 150px; }
+.sales-table th:nth-child(1), .sales-table td:nth-child(1) { width: 9%; }
+.sales-table th:nth-child(2), .sales-table td:nth-child(2) { width: 8%; }
+.sales-table th:nth-child(3), .sales-table td:nth-child(3) { width: 13%; }
+.sales-table th:nth-child(4), .sales-table td:nth-child(4) { width: 11%; }
+.sales-table th:nth-child(5), .sales-table td:nth-child(5) { width: 8%; }
+.sales-table th:nth-child(6), .sales-table td:nth-child(6) { width: 8%; }
+.sales-table th:nth-child(7), .sales-table td:nth-child(7) { width: 8%; }
+.sales-table th:nth-child(8), .sales-table td:nth-child(8) { width: 10%; }
+.sales-table th:nth-child(9), .sales-table td:nth-child(9) { width: 11%; }
+.sales-table th:nth-child(10), .sales-table td:nth-child(10) { width: 14%; }
+.sales-table td.stamp-cell { white-space: pre-line; overflow: visible; }
 .sales-table .sale-payment-cell { white-space: normal; }
 .sales-table .payment-none { color: #64748b; }
 .users-table .balance-due { color: #fca5a5; font-weight: 700; }
@@ -544,7 +546,7 @@ body { font-family: 'Inter Variable', 'Inter', sans-serif; background-color: #0b
 .payment-pill.paid, .payment-chip.paid { color: #34d399; background: rgba(16, 185, 129, 0.12); border-color: rgba(16, 185, 129, 0.45); }
 .payment-pill.overpaid, .payment-chip.overpaid { color: #60a5fa; background: rgba(59, 130, 246, 0.12); border-color: rgba(59, 130, 246, 0.45); }
 .sales-table .payment-line { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
-.sales-table .payment-note { color: #94a3b8; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.sales-table .payment-note { color: #94a3b8; font-size: 11px; line-height: 1.3; white-space: normal; overflow-wrap: anywhere; }
 .users-table .balance-zero { color: #94a3b8; }
 .users-table .balance-credit { color: #60a5fa; font-weight: 700; }
 .user-action-btn.payment-due { border-color: #5b5bf6; background: #5b5bf6; color: #fff; }
@@ -565,9 +567,16 @@ body { font-family: 'Inter Variable', 'Inter', sans-serif; background-color: #0b
 .payment-summary .payment-pill.paid { color: #047857; }
 .payment-summary .payment-pill.overpaid { color: #1d4ed8; }
 .sales-table td { overflow: hidden; text-overflow: ellipsis; }
-.sales-table td.user-actions-cell { display: table-cell; overflow: visible; white-space: nowrap; }
-.sales-table td.user-actions-cell .user-action-btn { margin: 2px 5px 2px 0; }
+.sales-table td.user-actions-cell { display: table-cell; overflow: visible; white-space: normal; }
+.sales-table td.user-actions-cell .user-action-btn { margin: 2px 4px 2px 0; }
 .sales-table td.users-table-state { width: auto; text-align: center; }
+/* Compact cells so the ten columns fit; long text wraps instead of being cut off */
+.sales-table th, .sales-table td { padding: 10px 8px; }
+.sales-table th:first-child, .sales-table td:first-child { padding-left: 14px; }
+.sales-table th { white-space: normal; line-height: 1.25; }
+.sales-table td:nth-child(7) { overflow: visible; }
+.sales-table .status-badge { min-width: 0; padding: 3px 10px; }
+.sales-table .payment-pill { white-space: normal; text-align: left; line-height: 1.25; max-width: 100%; }
 
 /* ===== Reports ===== */
 .report-tabs { flex-wrap: wrap; margin-bottom: 16px; }
