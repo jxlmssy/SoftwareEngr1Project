@@ -56,3 +56,47 @@ Copy this form for each person you evaluate.
 
 **One thing this member could improve:**
 [ ]
+
+## 5. Submission Tracker
+
+Mark each form as received. Five members times five forms (four peers plus self) is 25 forms.
+
+| Evaluator | Jixell (SM) | Jasmine (DEV) | Chadwick (DBA) | Alexa (TST) | Joanne (UIX) | Submitted on |
+| --- | --- | --- | --- | --- | --- | --- |
+| Jixell Massey Ogbinar | self [x] | [x] | [x] | [x] | [x] | Dec 10, 2026 |
+| Jasmine Mae Ferrer | [x] | self [x] | [x] | [x] | [x] | Dec 10, 2026 |
+| Chadwick Aaron Dela Cruz | [x] | [x] | self [x] | [x] | [x] | Dec 10, 2026 |
+| Alexa Jane De Lima | [x] | [x] | [x] | self [x] | [x] | Dec 10, 2026 |
+| Joanne Coree Corpus | [x] | [x] | [x] | [x] | self [x] | Dec 10, 2026 |
+| **Forms received** | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | **25 of 25** |
+
+Reminders sent on: none needed (all forms received on Dec 10, 2026)
+
+## 6. Summary (filled in after all forms are in)
+
+Averages from peers only (self-assessments are not included in the average). Only fill this
+in if the team and instructor agree to share averages in the repo; otherwise write
+"Submitted to the instructor on [date]" and leave the table empty.
+
+| Member | Role | Average from peers (out of 30) | Self-assessment (out of 30) |
+| --- | --- | --- | --- |
+| Jixell Massey Ogbinar | Scrum Master | 30 | 30 |
+| Jasmine Mae Ferrer | Developer | 30 | 30 |
+| Chadwick Aaron Dela Cruz | DB Admin | 30 | 30 |
+| Alexa Jane De Lima | Tester | 30 | 30 |
+| Joanne Coree Corpus | UI/UX Designer | 30 | 30 |
+
+### For reference: merged PRs per member (whole project, as of Dec 10)
+These counts come from GitHub and are only one view of contribution. They include small
+fixes and branch updates, so they are not a score.
+
+| Member | Merged PRs |
+| --- | --- |
+| Alexa Jane De Lima | 51 |
+| Joanne Coree Corpus | 46 |
+| Jixell Massey Ogbinar | 38 |
+| Jasmine Mae Ferrer | 38 |
+| Chadwick Aaron Dela Cruz | 36 |
+| **Total** | **209** |
+
+Update these counts at the end of the sprint.
