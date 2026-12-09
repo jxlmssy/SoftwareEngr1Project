@@ -425,10 +425,10 @@
     <div class="users-table-wrap">
         <table class="users-table sales-table">
             <thead>
-                <tr><th>Transaction No.</th><th>Sale Date</th><th>Customer</th><th>Salesperson</th><th>Total</th><th>Balance</th><th>Status</th><th>Payment</th><th id="salesActionHeader">Action</th></tr>
+                <tr><th>Transaction No.</th><th>Sale Date</th><th>Customer</th><th>Salesperson</th><th>Total</th><th>Balance</th><th>Status</th><th>Payment</th><th>Stamp</th><th id="salesActionHeader">Action</th></tr>
             </thead>
             <tbody id="salesTableBody">
-                <tr><td colspan="9" class="users-table-state">Open Sales to load transactions.</td></tr>
+                <tr><td colspan="10" class="users-table-state">Open Sales to load transactions.</td></tr>
             </tbody>
         </table>
     </div>
@@ -721,6 +721,19 @@
         <div class="customer-confirm-actions">
             <button type="button" id="cancelLineActionBtn">Cancel</button>
             <button type="button" class="customer-confirm-submit" id="confirmLineActionBtn"></button>
+        </div>
+    </div>
+</div>
+
+<div class="modal-overlay hidden price-action-overlay" id="saleActionModal">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="saleActionTitle">
+        <button type="button" class="modal-close-btn" id="closeSaleActionBtn" aria-label="Close">&times;</button>
+        <h2 class="modal-title-main" id="saleActionTitle"></h2>
+        <p class="modal-subtitle" id="saleActionDescription"></p>
+        <p class="form-message error" id="saleActionMessage" role="alert"></p>
+        <div class="customer-confirm-actions">
+            <button type="button" id="cancelSaleActionBtn">Cancel</button>
+            <button type="button" class="customer-confirm-submit" id="confirmSaleActionBtn"></button>
         </div>
     </div>
 </div>
