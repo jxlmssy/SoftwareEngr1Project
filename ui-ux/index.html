@@ -397,14 +397,30 @@
 </section>
 
 <section id="salesView" class="hidden" data-page-view="sales">
-    <div class="management-heading">
+    <div class="management-heading customer-heading">
         <div>
             <h1>Sales</h1>
             <p>Transaction tracking, revenue performance, and pipeline.</p>
         </div>
+        <div class="customer-controls">
+            <input type="search" id="salesSearch" placeholder="Search sales..." aria-label="Search sales">
+            <button type="button" class="customer-add-btn hidden" id="newSaleBtn">+ New Sale</button>
+        </div>
     </div>
     <div class="users-table-wrap">
-        <p class="users-table-state">Coming soon.</p>
+        <table class="users-table">
+            <thead>
+                <tr><th>Transaction No.</th><th>Sale Date</th><th>Customer</th><th>Salesperson</th></tr>
+            </thead>
+            <tbody id="salesTableBody">
+                <tr><td colspan="4" class="users-table-state">Open Sales to load transactions.</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="list-toolbar hidden" id="salesListToolbar">
+        <button type="button" class="user-action-btn" id="salesPrev">Previous</button>
+        <span id="salesPageInfo"></span>
+        <button type="button" class="user-action-btn" id="salesNext">Next</button>
     </div>
 </section>
 
@@ -486,6 +502,38 @@
                 <input type="text" id="custPayterm" placeholder="e.g. 45D, COD, Prepaid" required></div>
             <button type="submit" class="primary-modal-btn" id="customerSubmitBtn"></button>
             <p class="form-message error" id="customerMessage"></p>
+        </form>
+    </div>
+</div>
+
+<div class="modal-overlay hidden" id="saleModal">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="saleModalTitle">
+        <button type="button" class="modal-close-btn" id="closeSaleBtn" aria-label="Close">&times;</button>
+        <h2 class="modal-title-main" id="saleModalTitle">New Sale</h2>
+        <p class="modal-subtitle">Create a transaction header and assign a customer and salesperson.</p>
+        <form id="saleForm">
+            <div class="form-group">
+                <label for="saleTransNo">Transaction Number</label>
+                <input type="text" id="saleTransNo" readonly required>
+            </div>
+            <div class="form-group">
+                <label for="saleDate">Sale Date</label>
+                <input type="date" id="saleDate" required>
+            </div>
+            <div class="form-group">
+                <label for="saleCustomer">Customer</label>
+                <select id="saleCustomer" required>
+                    <option value="">Select a customer</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="saleEmployee">Salesperson</label>
+                <select id="saleEmployee" required>
+                    <option value="">Select a salesperson</option>
+                </select>
+            </div>
+            <button type="submit" class="primary-modal-btn" id="saleSubmitBtn">Create Sale</button>
+            <p class="form-message error" id="saleMessage" role="alert"></p>
         </form>
     </div>
 </div>

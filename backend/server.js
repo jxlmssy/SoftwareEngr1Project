@@ -1282,6 +1282,176 @@ app.post("/api/product/:prodcode/restore", requireAuth, requirePasswordSet, requ
 });
 const text = v => (typeof v === "string" ? v.trim() : "");
 
+function manilaToday() {
+    const parts = new Intl.DateTimeFormat("en", {
+        timeZone: "Asia/Manila",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).formatToParts(new Date());
+    const part = type => parts.find(item => item.type === type).value;
+    return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+async function nextSalesTransactionNumber() {
+    const { data, error } = await admin.from("sales")
+        .select("transno")
+        .order("transno", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+    if (error) throw error;
+
+    const current = data ? String(data.transno).match(/^TR(\d{6})$/i) : null;
+    const next = current ? Number(current[1]) + 1 : data ? NaN : 1;
+    if (!Number.isSafeInteger(next) || next > 999999) {
+        throw new Error("Unable to generate the next transaction number.");
+    }
+    return `TR${String(next).padStart(6, "0")}`;
+}
+
+app.get("/api/sales", requireAuth, requirePasswordSet, requireModule(4), async (req, res) => {
+    const search = String(req.query.search || "").replace(/["\\%*(),]/g, "").trim().slice(0, 100);
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const pageSize = 20;
+
+    try {
+        let matchingCustomerNos = [];
+        let matchingEmployeeNos = [];
+        if (search) {
+            const [customers, employees] = await Promise.all([
+                admin.from("customer").select("custno")
+                    .or(["custno", "custname"].map(column => `${column}.ilike."%${search}%"`).join(",")),
+                admin.from("employee").select("empno")
+                    .or(["empno", "firstname", "lastname"].map(column => `${column}.ilike."%${search}%"`).join(","))
+            ]);
+            if (customers.error || employees.error) throw customers.error || employees.error;
+            matchingCustomerNos = (customers.data || []).map(row => row.custno);
+            matchingEmployeeNos = (employees.data || []).map(row => row.empno);
+        }
+
+        let query = admin.from("sales")
+            .select("transno, salesdate, custno, empno", { count: "exact" })
+            .eq("is_deleted", false);
+        if (search) {
+            const filters = [`transno.ilike."%${search}%"`];
+            if (matchingCustomerNos.length) filters.push(`custno.in.(${matchingCustomerNos.join(",")})`);
+            if (matchingEmployeeNos.length) filters.push(`empno.in.(${matchingEmployeeNos.join(",")})`);
+            query = query.or(filters.join(","));
+        }
+        const from = (page - 1) * pageSize;
+        const { data: rows, count, error } = await query
+            .order("salesdate", { ascending: false })
+            .order("transno", { ascending: false })
+            .range(from, from + pageSize - 1);
+        if (error) throw error;
+
+        const customerNos = [...new Set((rows || []).map(row => row.custno).filter(Boolean))];
+        const employeeNos = [...new Set((rows || []).map(row => row.empno).filter(Boolean))];
+        const [customers, employees] = await Promise.all([
+            customerNos.length
+                ? admin.from("customer").select("custno, custname").in("custno", customerNos)
+                : Promise.resolve({ data: [], error: null }),
+            employeeNos.length
+                ? admin.from("employee").select("empno, firstname, lastname").in("empno", employeeNos)
+                : Promise.resolve({ data: [], error: null })
+        ]);
+        if (customers.error || employees.error) throw customers.error || employees.error;
+
+        const customerNames = new Map((customers.data || []).map(customer => [customer.custno, customer.custname]));
+        const employeeNames = new Map((employees.data || []).map(employee => [
+            employee.empno,
+            `${employee.firstname || ""} ${employee.lastname || ""}`.trim()
+        ]));
+        res.json({
+            rows: (rows || []).map(row => ({
+                ...row,
+                customer_name: customerNames.get(row.custno) || row.custno || "",
+                salesperson_name: employeeNames.get(row.empno) || row.empno || ""
+            })),
+            total: count || 0,
+            page,
+            pageSize
+        });
+    } catch (error) {
+        console.error("Sales list error:", error);
+        res.status(500).json({ error: "Unable to load sales." });
+    }
+});
+
+app.get("/api/sales/options", requireAuth, requirePasswordSet, requireModule(4), async (req, res) => {
+    const today = manilaToday();
+    try {
+        const [customers, employees, nextTransNo] = await Promise.all([
+            admin.from("customer").select("custno, custname")
+                .eq("is_deleted", false).order("custname").order("custno"),
+            admin.from("employee").select("empno, firstname, lastname")
+                .eq("is_deleted", false)
+                .or(`sepdate.is.null,sepdate.gt.${today}`)
+                .order("lastname").order("firstname").order("empno"),
+            nextSalesTransactionNumber()
+        ]);
+        if (customers.error || employees.error) throw customers.error || employees.error;
+        res.json({
+            customers: customers.data || [],
+            employees: employees.data || [],
+            nextTransNo
+        });
+    } catch (error) {
+        console.error("Sales options error:", error);
+        res.status(500).json({ error: "Unable to load sale options." });
+    }
+});
+
+app.post("/api/sales", requireAuth, requirePasswordSet, requireRight(4, "sales_add"), async (req, res) => {
+    const transno = text(req.body.transno);
+    const salesdate = text(req.body.salesdate);
+    const custno = text(req.body.custno);
+    const empno = text(req.body.empno);
+    if (!transno || !salesdate || !custno || !empno) {
+        return res.status(400).json({ error: "Transaction number, date, customer, and salesperson are required." });
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(salesdate) ||
+        Number.isNaN(Date.parse(`${salesdate}T00:00:00Z`)) ||
+        new Date(`${salesdate}T00:00:00Z`).toISOString().slice(0, 10) !== salesdate) {
+        return res.status(400).json({ error: "Enter a valid sale date." });
+    }
+
+    try {
+        const expectedTransno = await nextSalesTransactionNumber();
+        if (transno !== expectedTransno) {
+            return res.status(409).json({ error: "The transaction number changed. Reopen New Sale and try again." });
+        }
+
+        const today = manilaToday();
+        const [customer, employee] = await Promise.all([
+            admin.from("customer").select("custno")
+                .eq("custno", custno).eq("is_deleted", false).maybeSingle(),
+            admin.from("employee").select("empno")
+                .eq("empno", empno).eq("is_deleted", false)
+                .or(`sepdate.is.null,sepdate.gt.${today}`)
+                .maybeSingle()
+        ]);
+        if (customer.error || employee.error) throw customer.error || employee.error;
+        if (!customer.data) return res.status(400).json({ error: "Select an active customer." });
+        if (!employee.data) return res.status(400).json({ error: "Select an active salesperson." });
+
+        const { data, error } = await admin.from("sales")
+            .insert({ transno, salesdate, custno, empno, is_deleted: false })
+            .select("transno, salesdate, custno, empno")
+            .single();
+        if (error) {
+            if (error.code === "23505") {
+                return res.status(409).json({ error: "That transaction number is already in use. Reopen New Sale and try again." });
+            }
+            throw error;
+        }
+        res.status(201).json({ sale: data, message: "Sale created." });
+    } catch (error) {
+        console.error("Create sale error:", error);
+        res.status(500).json({ error: "Unable to create sale." });
+    }
+});
+
 // Add a new customer. Validates that all fields are filled and that the customer number is unique. Only users with the "customer_add" right can add customers.
 app.post("/api/customer", requireAuth, requirePasswordSet, requireRight(1, "customer_add"), async (req, res) => {
     const row = {
