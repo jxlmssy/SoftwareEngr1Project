@@ -464,7 +464,8 @@ function updateProductActionVisibility() {
     hr:        { title: "Human Resources", roles: null, module: 3 },
     sales:     { title: "Sales",           roles: null, module: 4 },
     reports:   { title: "Reports",         roles: null, module: 5 },
-    users:     { title: "User Management", roles: ["admin", "superadmin"] }
+    users:     { title: "User Management", roles: ["admin", "superadmin"] },
+    audit:     { title: "Audit Log",       roles: ["superadmin"] }
     };
 
     // True if the current role and module permissions allow opening the page
@@ -523,6 +524,8 @@ function updateProductActionVisibility() {
             if (!hasFreshPageData("hr", 1)) loadHr(1);
         } else if (page === "sales") {
             if (!tablePagesLoaded.sales) loadSales(1);
+        } else if (page === "audit") {
+            loadAuditLog(auditPage);
         } else if (page === "reports") {
             openReports();
         } else if (page !== "customers" && TABLE_PAGES[page] && !tablePagesLoaded[page]) {
@@ -3285,6 +3288,147 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     document.getElementById("reportEmployee").addEventListener("change", loadJobHistoryReport);
     document.getElementById("reportPrintBtn").addEventListener("click", printReport);
     document.getElementById("reportPdfBtn").addEventListener("click", printReport);
+
+    // =====================================================================
+    // AUDIT LOG (superadmin only; the server enforces this too)
+    // =====================================================================
+    const AUDIT_TABLE_LABELS = {
+        app_users: "User Accounts", customer: "Customer", product: "Product", pricehist: "Price History",
+        sales: "Sales", salesdetail: "Sale Detail", payment: "Payment", employee: "Employee",
+        jobhistory: "Job History", job: "Job", department: "Department"
+    };
+    const AUDIT_ACTION_CLASSES = { ADD: "add", EDIT: "edit", DELETE: "delete", RESTORE: "restore" };
+    const AUDIT_VISIBLE_CHANGES = 3; // more than this are tucked into "Show N more"
+    const auditDateTime = new Intl.DateTimeFormat("en-US", {
+        timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "numeric", minute: "2-digit", second: "2-digit"
+    });
+    let auditPage = 1;
+    let auditRequest = 0;
+    let auditTablesLoaded = false;
+
+    function auditValue(value) {
+        if (value === null || value === undefined || value === "") return "—";
+        if (typeof value === "object") return JSON.stringify(value);
+        return String(value);
+    }
+
+    function auditChangeLine(change, action) {
+        const line = document.createElement("div");
+        line.className = "audit-change";
+        const field = document.createElement("span");
+        field.className = "audit-field";
+        field.textContent = change.field + ": ";
+        line.append(field);
+        if (action !== "ADD") {
+            const oldValue = document.createElement("span");
+            oldValue.className = "audit-old";
+            oldValue.textContent = auditValue(change.old);
+            line.append(oldValue, " → ");
+        }
+        const newValue = document.createElement("span");
+        newValue.className = "audit-new";
+        newValue.textContent = auditValue(change.new);
+        line.append(newValue);
+        return line;
+    }
+
+    function auditChangesCell(row) {
+        const cell = document.createElement("td");
+        cell.className = "audit-changes";
+        if (!row.changes.length) {
+            cell.textContent = "No field changes";
+            cell.classList.add("audit-muted");
+            return cell;
+        }
+        row.changes.slice(0, AUDIT_VISIBLE_CHANGES).forEach(change => cell.append(auditChangeLine(change, row.action)));
+        const rest = row.changes.slice(AUDIT_VISIBLE_CHANGES);
+        if (rest.length) {
+            const more = document.createElement("details");
+            const summary = document.createElement("summary");
+            summary.textContent = `Show ${rest.length} more`;
+            more.append(summary, ...rest.map(change => auditChangeLine(change, row.action)));
+            cell.append(more);
+        }
+        return cell;
+    }
+
+    function auditActionCell(action) {
+        const cell = document.createElement("td");
+        const badge = document.createElement("span");
+        badge.className = "audit-action " + (AUDIT_ACTION_CLASSES[action] || "");
+        badge.textContent = action;
+        cell.append(badge);
+        return cell;
+    }
+
+    function readAuditFilters() {
+        const from = document.getElementById("auditFrom").value;
+        const to = document.getElementById("auditTo").value;
+        const error = from && to && from > to ? "The From date must be on or before the To date." : "";
+        document.getElementById("auditFilterError").textContent = error;
+        return error ? null : {
+            table: document.getElementById("auditTable").value,
+            action: document.getElementById("auditAction").value,
+            from, to
+        };
+    }
+
+    async function loadAuditLog(page) {
+        if (currentUserRole !== "superadmin") return;
+        const tbody = document.getElementById("auditTableBody");
+        const filters = readAuditFilters();
+        if (!filters) return setTableState(tbody, "Fix the date range to view the audit log.", 6);
+        const requestId = ++auditRequest;
+        setTableState(tbody, "Loading...", 6);
+        try {
+            const params = new URLSearchParams({ ...filters, page: String(page) });
+            const response = await fetch(API + "/admin/audit-log?" + params, { headers: customerHeaders() });
+            const data = await response.json();
+            if (requestId !== auditRequest) return;
+            if (!response.ok) return setTableState(tbody, data.error || "Unable to load the audit log.", 6);
+
+            if (!auditTablesLoaded) {
+                const select = document.getElementById("auditTable");
+                select.append(...data.tables.map(table => new Option(AUDIT_TABLE_LABELS[table] || table, table)));
+                auditTablesLoaded = true;
+            }
+            auditPage = data.page;
+            const pages = Math.max(Math.ceil(data.total / data.pageSize), 1);
+            if (page > pages && data.total > 0) return loadAuditLog(pages);
+            document.getElementById("auditPageInfo").textContent = `Page ${data.page} of ${pages} · ${data.total} entries`;
+            document.getElementById("auditPrev").disabled = data.page <= 1;
+            document.getElementById("auditNext").disabled = data.page >= pages;
+            document.getElementById("auditListToolbar").classList.toggle("hidden", pages <= 1);
+            if (!data.rows.length) return setTableState(tbody, "No audit entries match these filters.", 6);
+
+            tbody.replaceChildren(...data.rows.map(row => {
+                const tr = document.createElement("tr");
+                tr.append(
+                    createUserCell(auditDateTime.format(new Date(row.action_at)), "audit-time"),
+                    createUserCell(AUDIT_TABLE_LABELS[row.table_name] || row.table_name),
+                    auditActionCell(row.action),
+                    createUserCell(row.record_key || "—", "audit-key"),
+                    auditChangesCell(row),
+                    createUserCell(row.action_by || "—")
+                );
+                return tr;
+            }));
+        } catch (error) {
+            if (requestId !== auditRequest) return;
+            console.error("Load audit log error:", error);
+            setTableState(tbody, "Unable to connect to the server.", 6);
+        }
+    }
+
+    ["auditTable", "auditAction", "auditFrom", "auditTo"].forEach(id =>
+        document.getElementById(id).addEventListener("change", () => loadAuditLog(1)));
+    document.getElementById("auditResetBtn").addEventListener("click", () => {
+        ["auditTable", "auditAction", "auditFrom", "auditTo"].forEach(id => document.getElementById(id).value = "");
+        loadAuditLog(1);
+    });
+    document.getElementById("auditPrev").addEventListener("click", () => loadAuditLog(auditPage - 1));
+    document.getElementById("auditNext").addEventListener("click", () => loadAuditLog(auditPage + 1));
 
     function setPageEmptyState(page, isEmpty) {
         const cfg = TABLE_PAGES[page];

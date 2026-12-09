@@ -199,6 +199,11 @@
                     <span>User Management</span>
                     <svg class="arrow-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
                 </button>
+                <button type="button" class="sidebar-item hidden" id="auditLogNav" data-dashboard-page="audit">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+                    <span>Audit Log</span>
+                    <svg class="arrow-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+                </button>
 
             </aside>
 
@@ -499,6 +504,56 @@
                 </tbody>
             </table>
         </div>
+    </div>
+</section>
+
+<section id="auditView" class="hidden" data-page-view="audit">
+    <div class="management-heading">
+        <div>
+            <h1>Audit Log</h1>
+            <p>Every add, edit, delete and restore recorded by the database. Superadmin only.</p>
+        </div>
+    </div>
+    <div class="audit-filters report-date-filters">
+        <label class="report-employee-filter">
+            <span>Table</span>
+            <select id="auditTable"><option value="">All tables</option></select>
+        </label>
+        <label class="report-employee-filter">
+            <span>Action</span>
+            <select id="auditAction">
+                <option value="">All actions</option>
+                <option value="ADD">Add</option>
+                <option value="EDIT">Edit</option>
+                <option value="DELETE">Delete</option>
+                <option value="RESTORE">Restore</option>
+            </select>
+        </label>
+        <label class="report-employee-filter">
+            <span>From</span>
+            <input type="date" id="auditFrom">
+        </label>
+        <label class="report-employee-filter">
+            <span>To</span>
+            <input type="date" id="auditTo">
+        </label>
+        <button type="button" class="report-btn" id="auditResetBtn">Reset</button>
+        <p class="report-filter-error" id="auditFilterError" role="alert"></p>
+    </div>
+    <div class="users-table-wrap">
+        <table class="users-table audit-table">
+            <thead>
+                <tr><th>Date / Time</th><th>Table</th><th>Action</th><th>Record</th><th>Changes</th><th>By</th></tr>
+            </thead>
+            <tbody id="auditTableBody">
+                <tr><td colspan="6" class="users-table-state">Open Audit Log to view activity.</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="list-toolbar hidden" id="auditListToolbar">
+        <button type="button" class="user-action-btn" id="auditPrev">Previous</button>
+        <span id="auditPageInfo"></span>
+        <button type="button" class="user-action-btn" id="auditNext">Next</button>
     </div>
 </section>
             </main>
