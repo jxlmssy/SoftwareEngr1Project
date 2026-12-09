@@ -158,26 +158,25 @@ To verify that the Employee Module works correctly, including viewing, adding, s
 
 | Test ID | Test Scenario | Status | Actual Result |
 |---|---|---|---|
-| TC-01 | View Employee Records | Not Run | Not yet tested |
-| TC-02 | Add a New Employee | Not Run | Not yet tested |
-| TC-03 | Missing Required Fields | Not Run | Not yet tested |
-| TC-04 | Duplicate Employee No. | Not Run | Not yet tested |
-| TC-05 | Search by Employee No. | Not Run | Not yet tested |
-| TC-06 | Search by Name | Not Run | Not yet tested |
-| TC-07 | Edit Employee Information | Not Run | Not yet tested |
-| TC-08 | Save Without Separation Date | Not Run | Not yet tested |
-| TC-09 | Delete Employee Record | Not Run | Not yet tested |
-| TC-10 | Restore Inactive Employee | Not Run | Not yet tested |
-| TC-11 | Employee Visibility by Role | Not Run | Not yet tested |
-| TC-12 | View Employee Job History | Not Run | Not yet tested |
-| TC-13 | Filter Employee List by Status | Not Run | Not yet tested |
-| TC-14 | Enter Numeric Employee Number | Not Run | Not yet tested |
+
+| TC-01 | View Employee Records | Passed | The employee records and their details were displayed correctly. |
+| TC-02 | Add a New Employee | Passed | The new employee record was successfully saved and displayed in the employee list. |
+| TC-03 | Missing Required Fields | Passed | The system prevented saving the employee record with missing required fields and displayed a validation message. |
+| TC-04 | Duplicate Employee No. | Passed | The system prevented the duplicate Employee No. and displayed an error message. |
+| TC-05 | Search by Employee No. | Passed | The matching employee record was displayed when searching by Employee No. |
+| TC-06 | Search by Name | Passed | The matching employee records were displayed when searching by first name or last name. |
+| TC-07 | Edit Employee Information | Passed | 	The employee information was successfully updated, and the Employee No. remained read-only. |
+| TC-08 | Save Without Separation Date | Passed | The employee record was successfully saved even with the Separation Date left blank. |
+| TC-09 | Delete Employee Record | Passed | The employee record was marked as inactive instead of being permanently deleted. |
+| TC-10 | Restore Inactive Employee | Passed | The inactive employee was successfully restored and appeared in the Active employee list. |
+| TC-11 | Employee Visibility by Role | Passed | 	Regular Users only saw active employee records, while Admin and Superadmin could access the Active, Inactive, and All filters. |
+| TC-12 | View Employee Job History | Passed | 	The selected employee's job history was displayed correctly. |
 
 ## 5. Bug Log
 
 | Bug ID | Description | Status |
 |---|---|---|
-| N/A | No bugs recorded yet. | N/A |
+| N/A | No bugs recorded. | N/A |
 
 ## 6. Notes
 
