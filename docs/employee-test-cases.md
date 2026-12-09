@@ -8,7 +8,7 @@ To verify that the Employee Module works correctly, including viewing, adding, s
 
 | Field | Sample Test Data |
 |---|---|
-| Employee No. | EMP-TEST-001 |
+| Employee No. | 99999 |
 | First Name | Ana |
 | Last Name | Santos |
 | Gender | M |
@@ -29,7 +29,7 @@ To verify that the Employee Module works correctly, including viewing, adding, s
 
 ### TC-02: Add a New Employee
 
-- **Test Data:** EMP-TEST-001, Ana, Santos, M, 2000-01-15, 2026-01-05
+- **Test Data:** 99999, Ana, Santos, M, 2000-01-15, 2026-01-05
 - **Steps:**
   1. Open the Employee Module.
   2. Click the Add Employee button.
@@ -58,10 +58,10 @@ To verify that the Employee Module works correctly, including viewing, adding, s
 
 ### TC-05: Search Employee by Employee No.
 
-- **Test Data:** EMP-TEST-001
+- **Test Data:** 99999
 - **Steps:**
   1. Open the Employee Module.
-  2. Enter EMP-TEST-001 in the search field.
+  2. Enter 99999 in the search field.
   3. Check the search results.
 - **Expected Result:** The matching employee record should be displayed.
 
@@ -136,10 +136,29 @@ To verify that the Employee Module works correctly, including viewing, adding, s
   4. Check the displayed information.
 - **Expected Result:** The system should display the selected employee's job history.
 
+### TC-13: Filter Employee List by Status
+
+- **Test Data:** Active and inactive employee records
+- **Steps:**
+  1. Open the Employee Module as Admin or Superadmin.
+  2. Select Active, Inactive, and All in turn.
+  3. Check that the employee rows and displayed counts update for each selection.
+- **Expected Result:** Each filter should show only records matching its status, and All should show both active and inactive records.
+
+### TC-14: Enter Numeric Employee Number
+
+- **Test Data:** Enter `A1234` in the Employee Number field.
+- **Steps:**
+  1. Open the Add Employee form.
+  2. Enter letters and digits in the Employee Number field.
+  3. Check the field value.
+- **Expected Result:** Non-numeric characters are removed, and the field accepts no more than five digits.
+
 ## 4. Test Execution Summary
 
 | Test ID | Test Scenario | Status | Actual Result |
 |---|---|---|---|
+
 | TC-01 | View Employee Records | Passed | The employee records and their details were displayed correctly. |
 | TC-02 | Add a New Employee | Passed | The new employee record was successfully saved and displayed in the employee list. |
 | TC-03 | Missing Required Fields | Passed | The system prevented saving the employee record with missing required fields and displayed a validation message. |

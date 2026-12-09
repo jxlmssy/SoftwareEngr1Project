@@ -1,0 +1,7 @@
+ALTER TABLE app_users
+ADD COLUMN empno VARCHAR(5);
+
+ALTER TABLE app_users
+ADD CONSTRAINT fk_app_users_employee
+FOREIGN KEY (empno)
+REFERENCES employee(empno);

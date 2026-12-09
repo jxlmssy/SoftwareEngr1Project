@@ -213,8 +213,14 @@ app.get("/api/test", async (req, res) => {
 app.post("/api/register", async (req, res) => {
     const { email, password } = req.body;
  
-    if (!email || !password) return res.status(400).json({ error: "Email and password are required." });
-    if (password.length < 8) return res.status(400).json({ error: "Password must be at least 8 characters." });
+    if (!email || typeof password !== "string" || !password) {
+        return res.status(400).json({ error: "Email and password are required." });
+    }
+    if (password.length < 6 || !/[0-9]/.test(password) || !/[A-Z]/.test(password)) {
+        return res.status(400).json({
+            error: "Password must be at least 6 characters and include at least one number and one uppercase letter."
+        });
+    }
  
     try {
         const { data, error } = await authClient.auth.signUp({
@@ -1276,6 +1282,176 @@ app.post("/api/product/:prodcode/restore", requireAuth, requirePasswordSet, requ
 });
 const text = v => (typeof v === "string" ? v.trim() : "");
 
+function manilaToday() {
+    const parts = new Intl.DateTimeFormat("en", {
+        timeZone: "Asia/Manila",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).formatToParts(new Date());
+    const part = type => parts.find(item => item.type === type).value;
+    return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+async function nextSalesTransactionNumber() {
+    const { data, error } = await admin.from("sales")
+        .select("transno")
+        .order("transno", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+    if (error) throw error;
+
+    const current = data ? String(data.transno).match(/^TR(\d{6})$/i) : null;
+    const next = current ? Number(current[1]) + 1 : data ? NaN : 1;
+    if (!Number.isSafeInteger(next) || next > 999999) {
+        throw new Error("Unable to generate the next transaction number.");
+    }
+    return `TR${String(next).padStart(6, "0")}`;
+}
+
+app.get("/api/sales", requireAuth, requirePasswordSet, requireModule(4), async (req, res) => {
+    const search = String(req.query.search || "").replace(/["\\%*(),]/g, "").trim().slice(0, 100);
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const pageSize = 20;
+
+    try {
+        let matchingCustomerNos = [];
+        let matchingEmployeeNos = [];
+        if (search) {
+            const [customers, employees] = await Promise.all([
+                admin.from("customer").select("custno")
+                    .or(["custno", "custname"].map(column => `${column}.ilike."%${search}%"`).join(",")),
+                admin.from("employee").select("empno")
+                    .or(["empno", "firstname", "lastname"].map(column => `${column}.ilike."%${search}%"`).join(","))
+            ]);
+            if (customers.error || employees.error) throw customers.error || employees.error;
+            matchingCustomerNos = (customers.data || []).map(row => row.custno);
+            matchingEmployeeNos = (employees.data || []).map(row => row.empno);
+        }
+
+        let query = admin.from("sales")
+            .select("transno, salesdate, custno, empno", { count: "exact" })
+            .eq("is_deleted", false);
+        if (search) {
+            const filters = [`transno.ilike."%${search}%"`];
+            if (matchingCustomerNos.length) filters.push(`custno.in.(${matchingCustomerNos.join(",")})`);
+            if (matchingEmployeeNos.length) filters.push(`empno.in.(${matchingEmployeeNos.join(",")})`);
+            query = query.or(filters.join(","));
+        }
+        const from = (page - 1) * pageSize;
+        const { data: rows, count, error } = await query
+            .order("salesdate", { ascending: false })
+            .order("transno", { ascending: false })
+            .range(from, from + pageSize - 1);
+        if (error) throw error;
+
+        const customerNos = [...new Set((rows || []).map(row => row.custno).filter(Boolean))];
+        const employeeNos = [...new Set((rows || []).map(row => row.empno).filter(Boolean))];
+        const [customers, employees] = await Promise.all([
+            customerNos.length
+                ? admin.from("customer").select("custno, custname").in("custno", customerNos)
+                : Promise.resolve({ data: [], error: null }),
+            employeeNos.length
+                ? admin.from("employee").select("empno, firstname, lastname").in("empno", employeeNos)
+                : Promise.resolve({ data: [], error: null })
+        ]);
+        if (customers.error || employees.error) throw customers.error || employees.error;
+
+        const customerNames = new Map((customers.data || []).map(customer => [customer.custno, customer.custname]));
+        const employeeNames = new Map((employees.data || []).map(employee => [
+            employee.empno,
+            `${employee.firstname || ""} ${employee.lastname || ""}`.trim()
+        ]));
+        res.json({
+            rows: (rows || []).map(row => ({
+                ...row,
+                customer_name: customerNames.get(row.custno) || row.custno || "",
+                salesperson_name: employeeNames.get(row.empno) || row.empno || ""
+            })),
+            total: count || 0,
+            page,
+            pageSize
+        });
+    } catch (error) {
+        console.error("Sales list error:", error);
+        res.status(500).json({ error: "Unable to load sales." });
+    }
+});
+
+app.get("/api/sales/options", requireAuth, requirePasswordSet, requireModule(4), async (req, res) => {
+    const today = manilaToday();
+    try {
+        const [customers, employees, nextTransNo] = await Promise.all([
+            admin.from("customer").select("custno, custname")
+                .eq("is_deleted", false).order("custname").order("custno"),
+            admin.from("employee").select("empno, firstname, lastname")
+                .eq("is_deleted", false)
+                .or(`sepdate.is.null,sepdate.gt.${today}`)
+                .order("lastname").order("firstname").order("empno"),
+            nextSalesTransactionNumber()
+        ]);
+        if (customers.error || employees.error) throw customers.error || employees.error;
+        res.json({
+            customers: customers.data || [],
+            employees: employees.data || [],
+            nextTransNo
+        });
+    } catch (error) {
+        console.error("Sales options error:", error);
+        res.status(500).json({ error: "Unable to load sale options." });
+    }
+});
+
+app.post("/api/sales", requireAuth, requirePasswordSet, requireRight(4, "sales_add"), async (req, res) => {
+    const transno = text(req.body.transno);
+    const salesdate = text(req.body.salesdate);
+    const custno = text(req.body.custno);
+    const empno = text(req.body.empno);
+    if (!transno || !salesdate || !custno || !empno) {
+        return res.status(400).json({ error: "Transaction number, date, customer, and salesperson are required." });
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(salesdate) ||
+        Number.isNaN(Date.parse(`${salesdate}T00:00:00Z`)) ||
+        new Date(`${salesdate}T00:00:00Z`).toISOString().slice(0, 10) !== salesdate) {
+        return res.status(400).json({ error: "Enter a valid sale date." });
+    }
+
+    try {
+        const expectedTransno = await nextSalesTransactionNumber();
+        if (transno !== expectedTransno) {
+            return res.status(409).json({ error: "The transaction number changed. Reopen New Sale and try again." });
+        }
+
+        const today = manilaToday();
+        const [customer, employee] = await Promise.all([
+            admin.from("customer").select("custno")
+                .eq("custno", custno).eq("is_deleted", false).maybeSingle(),
+            admin.from("employee").select("empno")
+                .eq("empno", empno).eq("is_deleted", false)
+                .or(`sepdate.is.null,sepdate.gt.${today}`)
+                .maybeSingle()
+        ]);
+        if (customer.error || employee.error) throw customer.error || employee.error;
+        if (!customer.data) return res.status(400).json({ error: "Select an active customer." });
+        if (!employee.data) return res.status(400).json({ error: "Select an active salesperson." });
+
+        const { data, error } = await admin.from("sales")
+            .insert({ transno, salesdate, custno, empno, is_deleted: false })
+            .select("transno, salesdate, custno, empno")
+            .single();
+        if (error) {
+            if (error.code === "23505") {
+                return res.status(409).json({ error: "That transaction number is already in use. Reopen New Sale and try again." });
+            }
+            throw error;
+        }
+        res.status(201).json({ sale: data, message: "Sale created." });
+    } catch (error) {
+        console.error("Create sale error:", error);
+        res.status(500).json({ error: "Unable to create sale." });
+    }
+});
+
 // Add a new customer. Validates that all fields are filled and that the customer number is unique. Only users with the "customer_add" right can add customers.
 app.post("/api/customer", requireAuth, requirePasswordSet, requireRight(1, "customer_add"), async (req, res) => {
     const row = {
@@ -1338,6 +1514,405 @@ app.post("/api/customer/:custno/restore", requireAuth, requirePasswordSet, requi
     }
     if (!data) return res.status(404).json({ error: "Inactive customer not found." });
     res.json({ message: "Customer restored." });
+});
+
+// Employee status includes both soft deletes and reached separation dates.
+app.get("/api/employee", requireAuth, requirePasswordSet, requireModule(3), async (req, res) => {
+    const search = String(req.query.search || "").replace(/["\\%*]/g, "").trim().slice(0, 100);
+    const status = String(req.query.status || "active");
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const pageSize = 20;
+    const isAdmin = ["admin", "superadmin"].includes(req.profile.role);
+    const dateParts = new Intl.DateTimeFormat("en", {
+        timeZone: "Asia/Manila",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).formatToParts(new Date());
+    const manilaDate = type => dateParts.find(part => part.type === type).value;
+    const today = `${manilaDate("year")}-${manilaDate("month")}-${manilaDate("day")}`;
+    if (!["active", "inactive", "all"].includes(status)) {
+        return res.status(400).json({ error: "Status must be active, inactive, or all." });
+    }
+
+    const applyStatus = (query, isDeleted) => {
+        if (!isAdmin || isDeleted === false) {
+            return query.eq("is_deleted", false).or(`sepdate.is.null,sepdate.gt.${today}`);
+        }
+        if (isDeleted === true) {
+            return query.or(`is_deleted.eq.true,sepdate.lte.${today}`);
+        }
+        return query;
+    };
+    const applySearch = query => search
+        ? query.or(["empno", "firstname", "lastname"].map(column => `${column}.ilike."%${search}%"`).join(","))
+        : query;
+    const countQuery = isDeleted => {
+        const query = admin.from("employee").select("empno", { count: "exact", head: true });
+        return applySearch(applyStatus(query, isDeleted));
+    };
+
+    let rowsQuery = admin.from("employee")
+        .select("empno, lastname, firstname, gender, birthdate, hiredate, sepdate, is_deleted, stamp", { count: "exact" });
+    rowsQuery = applyStatus(rowsQuery, status === "active" ? false : status === "inactive" ? true : null);
+    rowsQuery = applySearch(rowsQuery);
+
+    const from = (page - 1) * pageSize;
+    const [rowsResult, activeCount, inactiveCount, allCount] = await Promise.all([
+        rowsQuery.order("lastname").order("firstname").order("empno").range(from, from + pageSize - 1),
+        countQuery(false),
+        isAdmin ? countQuery(true) : Promise.resolve({ count: 0, error: null }),
+        countQuery(null)
+    ]);
+    const queryError = rowsResult.error || activeCount.error || inactiveCount.error || allCount.error;
+    if (queryError) {
+        console.error("Employee list error:", queryError);
+        return res.status(500).json({ error: "Unable to load employees." });
+    }
+    const rows = (rowsResult.data || []).map(employee => {
+        const isSeparated = !employee.is_deleted && employee.sepdate && employee.sepdate <= today;
+        return {
+            ...employee,
+            is_deleted: Boolean(employee.is_deleted || isSeparated),
+            is_separated: Boolean(isSeparated)
+        };
+    });
+    res.json({
+        rows,
+        total: rowsResult.count || 0,
+        counts: {
+            active: activeCount.count || 0,
+            inactive: inactiveCount.count || 0,
+            all: allCount.count || 0
+        },
+        page,
+        pageSize
+    });
+});
+
+const employeeDetailsFrom = body => ({
+    lastname: text(body.lastname),
+    firstname: text(body.firstname),
+    gender: text(body.gender),
+    birthdate: text(body.birthdate),
+    hiredate: text(body.hiredate),
+    sepdate: text(body.sepdate) || null
+});
+
+const validateEmployeeDetails = employee => {
+    if (!employee.lastname || !employee.firstname || !employee.gender || !employee.birthdate || !employee.hiredate) {
+        return "Last name, first name, gender, birth date, and hire date are required.";
+    }
+    if (employee.lastname.length > 15 || employee.firstname.length > 15) {
+        return "First and last names must be 15 characters or fewer.";
+    }
+    if (!["M", "F"].includes(employee.gender)) {
+        return "Gender must be Male or Female.";
+    }
+    if (!isValidEffectiveDate(employee.birthdate) || !isValidEffectiveDate(employee.hiredate) ||
+        (employee.sepdate && !isValidEffectiveDate(employee.sepdate))) {
+        return "Enter valid birth, hire, and separation dates.";
+    }
+    return null;
+};
+
+app.post("/api/employee", requireAuth, requirePasswordSet, requireRight(3, "hr_employee_add"), async (req, res) => {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const empno = text(body.empno);
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+
+    const employee = employeeDetailsFrom(body);
+    const validationError = validateEmployeeDetails(employee);
+    if (validationError) return res.status(400).json({ error: validationError });
+
+    const { error } = await admin.from("employee").insert({
+        empno,
+        ...employee,
+        is_deleted: false
+    });
+    if (error) {
+        console.error("Employee add error:", error);
+        return res.status(error.code === "23505" ? 409 : 500).json({
+            error: error.code === "23505" ? "That employee number already exists." : "Unable to add employee."
+        });
+    }
+    res.status(201).json({ message: "Employee added." });
+});
+
+app.put("/api/employee/:empno", requireAuth, requirePasswordSet, requireRight(3, "hr_employee_edit"), async (req, res) => {
+    const empno = req.params.empno;
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const changes = employeeDetailsFrom(body);
+    const validationError = validateEmployeeDetails(changes);
+    if (validationError) return res.status(400).json({ error: validationError });
+
+    const { data, error } = await admin.from("employee")
+        .update(changes)
+        .eq("empno", empno)
+        .eq("is_deleted", false)
+        .select("empno")
+        .maybeSingle();
+    if (error) {
+        console.error("Employee update error:", error);
+        return res.status(500).json({ error: "Unable to update employee." });
+    }
+    if (!data) return res.status(404).json({ error: "Active employee not found." });
+    res.json({ message: "Employee updated." });
+});
+
+app.delete("/api/employee/:empno", requireAuth, requirePasswordSet, requireRight(3, "hr_employee_delete"), async (req, res) => {
+    const empno = req.params.empno;
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+
+    const { data, error } = await admin.from("employee")
+        .update({ is_deleted: true })
+        .eq("empno", empno)
+        .eq("is_deleted", false)
+        .select("empno")
+        .maybeSingle();
+    if (error) {
+        console.error("Employee delete error:", error);
+        const relatedCount = String(error.message || "").match(/(\d+) active related record\(s\) still exist/);
+        if (relatedCount) {
+            return res.status(409).json({
+                error: `Cannot deactivate employee. ${relatedCount[1]} active job history or sales record(s) still exist.`
+            });
+        }
+        return res.status(500).json({ error: "Unable to deactivate employee." });
+    }
+    if (!data) return res.status(404).json({ error: "Active employee not found." });
+    res.json({ message: "Employee marked inactive." });
+});
+
+app.post("/api/employee/:empno/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+    const empno = req.params.empno;
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+
+    const { data, error } = await admin.from("employee")
+        .update({ is_deleted: false })
+        .eq("empno", empno)
+        .eq("is_deleted", true)
+        .select("empno")
+        .maybeSingle();
+    if (error) {
+        console.error("Employee restore error:", error);
+        return res.status(500).json({ error: "Unable to restore employee." });
+    }
+    if (!data) return res.status(404).json({ error: "Inactive employee not found." });
+    res.json({ message: "Employee restored." });
+});
+
+// Job history tracks promotions and transfers for an employee.
+app.get("/api/employee/:empno/jobhistory", requireAuth, requirePasswordSet, requireRight(3, "hr_jobhist_view"), async (req, res) => {
+    const empno = req.params.empno;
+    const status = String(req.query.status || "active");
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+    if (!["active", "inactive", "all"].includes(status)) {
+        return res.status(400).json({ error: "Status must be active, inactive, or all." });
+    }
+
+    const { data: employee, error: employeeError } = await admin.from("employee")
+        .select("empno")
+        .eq("empno", empno)
+        .eq("is_deleted", false)
+        .maybeSingle();
+    if (employeeError) {
+        console.error("Verify employee for job history error:", employeeError);
+        return res.status(500).json({ error: "Unable to verify employee." });
+    }
+    if (!employee) return res.status(404).json({ error: "Active employee not found." });
+
+    const countQuery = isDeleted => {
+        let query = admin.from("jobhistory")
+            .select("effdate", { count: "exact", head: true })
+            .eq("empno", empno);
+        if (isDeleted !== null) query = query.eq("is_deleted", isDeleted);
+        return query;
+    };
+    let rowsQuery = admin.from("jobhistory")
+        .select("empno, jobcode, effdate, salary, deptcode, is_deleted, stamp")
+        .eq("empno", empno)
+        .order("effdate", { ascending: false });
+    if (status === "active") rowsQuery = rowsQuery.eq("is_deleted", false);
+    if (status === "inactive") rowsQuery = rowsQuery.eq("is_deleted", true);
+
+    const [rowsResult, activeResult, inactiveResult, allResult] = await Promise.all([
+        rowsQuery,
+        countQuery(false),
+        countQuery(true),
+        countQuery(null)
+    ]);
+    const queryError = rowsResult.error || activeResult.error || inactiveResult.error || allResult.error;
+    if (queryError) {
+        console.error("Job history list error:", queryError);
+        return res.status(500).json({ error: "Unable to load job history." });
+    }
+    res.json({
+        rows: rowsResult.data || [],
+        counts: {
+            active: activeResult.count || 0,
+            inactive: inactiveResult.count || 0,
+            all: allResult.count || 0
+        }
+    });
+});
+
+const jobHistoryDetailsFrom = body => ({
+    effdate: body.effdate,
+    salary: parseUnitPrice(body.salary),
+    jobcode: text(body.jobcode).toUpperCase(),
+    deptcode: text(body.deptcode).toUpperCase()
+});
+
+async function validateJobHistoryDetails(empno, details, res) {
+    if (!isValidEffectiveDate(details.effdate) || details.salary === null || !details.jobcode || !details.deptcode) {
+        res.status(400).json({ error: "Enter a valid effective date, positive salary, job, and department." });
+        return false;
+    }
+
+    const { data: employee, error: employeeError } = await admin.from("employee")
+        .select("empno, hiredate")
+        .eq("empno", empno)
+        .eq("is_deleted", false)
+        .maybeSingle();
+    if (employeeError) {
+        console.error("Verify employee for job history save error:", employeeError);
+        res.status(500).json({ error: "Unable to verify employee." });
+        return false;
+    }
+    if (!employee) {
+        res.status(404).json({ error: "Active employee not found." });
+        return false;
+    }
+    if (details.effdate < employee.hiredate) {
+        res.status(400).json({ error: "Effective date cannot be earlier than the employee's hire date." });
+        return false;
+    }
+
+    const [jobResult, departmentResult] = await Promise.all([
+        admin.from("job").select("jobcode").eq("jobcode", details.jobcode).eq("is_deleted", false).maybeSingle(),
+        admin.from("department").select("deptcode").eq("deptcode", details.deptcode).eq("is_deleted", false).maybeSingle()
+    ]);
+    if (jobResult.error || departmentResult.error) {
+        console.error("Verify job history references error:", jobResult.error || departmentResult.error);
+        res.status(500).json({ error: "Unable to verify job and department." });
+        return false;
+    }
+    if (!jobResult.data || !departmentResult.data) {
+        res.status(400).json({ error: "Select an active job and department." });
+        return false;
+    }
+    return true;
+}
+
+app.post("/api/employee/:empno/jobhistory", requireAuth, requirePasswordSet, requireRight(3, "hr_jobhist_add"), async (req, res) => {
+    const empno = req.params.empno;
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+    const details = jobHistoryDetailsFrom(req.body || {});
+    if (!await validateJobHistoryDetails(empno, details, res)) return;
+
+    const { error } = await admin.from("jobhistory").insert({
+        empno,
+        ...details,
+        is_deleted: false
+    });
+    if (error) {
+        console.error("Job history add error:", error);
+        if (error.code === "23505") return res.status(409).json({ error: "A job history record already exists for that effective date." });
+        return res.status(400).json({ error: "Unable to add job history." });
+    }
+    res.status(201).json({ message: "Job history added." });
+});
+
+app.put("/api/employee/:empno/jobhistory/:effdate", requireAuth, requirePasswordSet, requireRight(3, "hr_jobhist_add"), async (req, res) => {
+    const empno = req.params.empno;
+    const oldEffdate = req.params.effdate;
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+    if (!isValidEffectiveDate(oldEffdate)) {
+        return res.status(400).json({ error: "Enter a valid effective date." });
+    }
+    const details = jobHistoryDetailsFrom(req.body || {});
+    if (!await validateJobHistoryDetails(empno, details, res)) return;
+
+    const { data, error } = await admin.from("jobhistory")
+        .update(details)
+        .eq("empno", empno)
+        .eq("effdate", oldEffdate)
+        .eq("is_deleted", false)
+        .select("effdate")
+        .maybeSingle();
+    if (error) {
+        console.error("Job history update error:", error);
+        if (error.code === "23505") return res.status(409).json({ error: "A job history record already exists for that effective date." });
+        return res.status(500).json({ error: "Unable to update job history." });
+    }
+    if (!data) return res.status(404).json({ error: "Active job history record not found." });
+    res.json({ message: "Job history updated." });
+});
+
+app.delete("/api/employee/:empno/jobhistory/:effdate", requireAuth, requirePasswordSet, requireRight(3, "hr_jobhist_delete"), async (req, res) => {
+    const empno = req.params.empno;
+    const effdate = req.params.effdate;
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+    if (!isValidEffectiveDate(effdate)) {
+        return res.status(400).json({ error: "Enter a valid effective date." });
+    }
+    const { data, error } = await admin.from("jobhistory")
+        .update({ is_deleted: true })
+        .eq("empno", empno)
+        .eq("effdate", effdate)
+        .eq("is_deleted", false)
+        .select("effdate")
+        .maybeSingle();
+    if (error) {
+        console.error("Job history delete error:", error);
+        return res.status(500).json({ error: "Unable to deactivate job history." });
+    }
+    if (!data) return res.status(404).json({ error: "Active job history record not found." });
+    res.json({ message: "Job history marked inactive." });
+});
+
+app.post("/api/employee/:empno/jobhistory/:effdate/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+    const empno = req.params.empno;
+    const effdate = req.params.effdate;
+    if (!/^[0-9]{1,5}$/.test(empno)) {
+        return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
+    }
+    if (!isValidEffectiveDate(effdate)) {
+        return res.status(400).json({ error: "Enter a valid effective date." });
+    }
+    const { data, error } = await admin.from("jobhistory")
+        .update({ is_deleted: false })
+        .eq("empno", empno)
+        .eq("effdate", effdate)
+        .eq("is_deleted", true)
+        .select("effdate")
+        .maybeSingle();
+    if (error) {
+        console.error("Job history restore error:", error);
+        if (error.code === "23505") return res.status(409).json({ error: "A job history record already exists for that effective date." });
+        return res.status(500).json({ error: "Unable to restore job history." });
+    }
+    if (!data) return res.status(404).json({ error: "Inactive job history record not found." });
+    res.json({ message: "Job history restored." });
 });
 
 // Job list and CRUD. Jobs are soft-deleted because job history rows reference job codes.

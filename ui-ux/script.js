@@ -351,6 +351,10 @@ async function applyModuleAccess(userDetails) {
     });
     updateCustomerActionVisibility();
     updateProductActionVisibility();
+    invalidatePageData("hr");
+    if (!document.getElementById("hrView").classList.contains("hidden")) {
+        loadHr(hrPage);
+    }
     return allowed.has(1);
 }
 
@@ -496,6 +500,13 @@ function updateProductActionVisibility() {
         pageDataCache.set(key, Date.now());
     }
 
+    function invalidatePageData(page) {
+        const prefix = `["${page}",`;
+        for (const key of pageDataCache.keys()) {
+            if (key.startsWith(prefix)) pageDataCache.delete(key);
+        }
+    }
+
     // Use the permissions loaded at login; do not delay navigation with a refresh request.
     function showDashboardPage(page) {
         if (!canViewPage(page)) page = "dashboard"; // fall back if not permitted
@@ -510,6 +521,8 @@ function updateProductActionVisibility() {
             if (!hasFreshPageData("products", 1)) loadProducts(1);
         } else if (page === "hr") {
             if (!hasFreshPageData("hr", 1)) loadHr(1);
+        } else if (page === "sales") {
+            if (!tablePagesLoaded.sales) loadSales(1);
         } else if (TABLE_PAGES[page] && !tablePagesLoaded[page]) {
             loadTablePage(page);
         }
@@ -519,6 +532,8 @@ function updateProductActionVisibility() {
 
     let customerPage = 1, customerTimer, customerRequest = 0, editingCustno = null;
     let customerLastRequestedAt = 0;
+    let salesPage = 1, salesTimer, salesRequest = 0;
+    let saleOptions = null;
     let productPage = 1, productTimer, productRequest = 0, editingProdcode = null;
 const customerHeaders = () => ({
     "Content-Type": "application/json",
@@ -1358,8 +1373,8 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             ],
             label: r => `${r.empno} · ${r.firstname || ""} ${r.lastname || ""}`.trim(),
             fields: [
-                { name: "empno", label: "Employee Number", placeholder: "e.g. E0001", maxlength: 5, lock: true },
-                { name: "gender", label: "Gender", type: "select", placeholder: "Select gender", options: [["F", "Female"], ["M", "Male"]] },
+                { name: "empno", label: "Employee Number", placeholder: "e.g. 00001", maxlength: 5, lock: true },
+                { name: "gender", label: "Gender", type: "select", noPlaceholder: true, options: [["F", "Female"], ["M", "Male"]] },
                 { name: "firstname", label: "First Name", placeholder: "Enter first name" },
                 { name: "lastname", label: "Last Name", placeholder: "Enter last name" },
                 { name: "birthdate", label: "Birth Date", type: "date" },
@@ -1395,7 +1410,25 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         }
     };
 
-    let hrTab = "employee", hrPage = 1, hrTimer, hrRequest = 0;
+    let hrTab = "employee", hrPage = 1, hrTimer, hrRequest = 0, hrSeparationRefreshTimer = null;
+
+    function scheduleSeparationRefresh() {
+        if (hrSeparationRefreshTimer || hrTab !== "employee") return;
+        const parts = new Intl.DateTimeFormat("en", {
+            timeZone: "Asia/Manila",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit"
+        }).formatToParts(new Date());
+        const part = type => parts.find(item => item.type === type).value;
+        const midnightUtc = Date.UTC(Number(part("year")), Number(part("month")) - 1, Number(part("day")) + 1);
+        const nextManilaMidnight = midnightUtc - 8 * 60 * 60 * 1000;
+
+        hrSeparationRefreshTimer = window.setTimeout(() => {
+            hrSeparationRefreshTimer = null;
+            if (hrTab === "employee") loadHr(hrPage);
+        }, Math.max(nextManilaMidnight - Date.now(), 1000));
+    }
 
     function hrButton(label, action, onClick) {
         const b = document.createElement("button");
@@ -1419,6 +1452,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     }
 
     function hrRenderHead(cfg) {
+        hrEl("hrTableHead").closest("table").classList.toggle("employee-table", cfg === HR_TABS.employee);
         const tr = document.createElement("tr");
         const titles = [...cfg.cols.map(c => c[0]), "Status", "Stamp", "Actions"];
         titles.forEach((title, i) => {
@@ -1433,6 +1467,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     }
 
     async function loadHr(page) {
+        if (hrTab === "employee") scheduleSeparationRefresh();
         const cfg = HR_TABS[hrTab];
         const requestNo = ++hrRequest;
         const cacheKey = pageDataCacheKey("hr", page || 1);
@@ -1473,7 +1508,21 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             tbody.replaceChildren(...data.rows.map(r => {
                 const tr = document.createElement("tr");
                 tr.classList.toggle("inactive-row", Boolean(r.is_deleted));
-                cfg.cols.forEach(c => tr.append(hrCell(c, r)));
+                cfg.cols.forEach(c => {
+                    if (cfg === HR_TABS.employee && c[1] === "empno") {
+                        const td = document.createElement("td");
+                        const profileButton = document.createElement("button");
+                        profileButton.type = "button";
+                        profileButton.className = "hr-profile-trigger";
+                        profileButton.textContent = r.empno;
+                        profileButton.setAttribute("aria-label", `View profile for ${r.firstname || ""} ${r.lastname || ""}`.trim());
+                        profileButton.addEventListener("click", () => openEmployeeProfile(r));
+                        td.append(profileButton);
+                        tr.append(td);
+                    } else {
+                        tr.append(hrCell(c, r));
+                    }
+                });
                 tr.append(statusCell(r.is_deleted ? "inactive" : "active"));
                 const stamp = createUserCell(fmtStamp(r.stamp), "hr-stamp");
                 tr.append(stamp);
@@ -1482,7 +1531,11 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
                 const box = document.createElement("div");
                 box.className = "hr-actions";
                 if (r.is_deleted) {
-                    if (hrIsAdmin()) box.append(hrButton("Restore", "restore", () => hrConfirmEntity(cfg, r, true)));
+                    if (r.is_separated) {
+                        if (hrHasRight(cfg.rights.edit)) box.append(hrButton("Edit ✎", "edit", () => hrOpenEntityForm(cfg, r)));
+                    } else if (hrIsAdmin()) {
+                        box.append(hrButton("Restore", "restore", () => hrConfirmEntity(cfg, r, true)));
+                    }
                 } else {
                     if (cfg === HR_TABS.employee && hrHasRight("hr_jobhist_view")) box.append(hrButton("History", "history", () => openJobHistory(r)));
                     if (hrHasRight(cfg.rights.edit)) box.append(hrButton("Edit ✎", "edit", () => hrOpenEntityForm(cfg, r)));
@@ -1527,8 +1580,9 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             let input;
             if (f.type === "select") {
                 input = document.createElement("select");
-                input.append(new Option(f.placeholder || "Select", ""));
+                if (!f.noPlaceholder) input.append(new Option(f.placeholder || "Select", ""));
                 (f.options || []).forEach(([v, t]) => input.append(new Option(t, v)));
+                if (f.noPlaceholder) input.selectedIndex = -1;
             } else {
                 input = document.createElement("input");
                 input.type = f.type || "text";
@@ -1667,6 +1721,94 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         });
     }
 
+    // ---- Employee profile and job timeline ----
+    let hrProfileEmployee = null, hrProfileRequest = 0;
+
+    function profileSetText(id, value) {
+        hrEl(id).textContent = value || "—";
+    }
+
+    function openEmployeeProfile(employee) {
+        hrProfileEmployee = employee;
+        const requestId = ++hrProfileRequest;
+        profileSetText("hrProfileName", `${employee.firstname || ""} ${employee.lastname || ""}`.trim());
+        profileSetText("hrProfileEmpno", employee.empno);
+        profileSetText("hrProfileGender", employee.gender);
+        profileSetText("hrProfileBirthdate", hrDate(employee.birthdate));
+        profileSetText("hrProfileHiredate", hrDate(employee.hiredate));
+        profileSetText("hrProfileSepdate", hrDate(employee.sepdate));
+        const status = hrEl("hrProfileStatus");
+        status.textContent = employee.is_deleted ? "Inactive Employee" : "Active Employee";
+        status.classList.toggle("inactive", Boolean(employee.is_deleted));
+        hrEl("hrProfileEditBtn").classList.toggle("hidden", !hrHasRight(HR_TABS.employee.rights.edit));
+        hrEl("hrProfileJob").textContent = "—";
+        hrEl("hrProfileDepartment").textContent = "—";
+        hrEl("hrProfileTimeline").replaceChildren();
+        const timelineState = hrEl("hrProfileTimelineState");
+        timelineState.classList.remove("error");
+        timelineState.textContent = "";
+        hrEl("hrProfileModal").classList.remove("hidden");
+
+        if (!hrHasRight("hr_jobhist_view")) {
+            timelineState.textContent = "You don't have permission to view this employee's job timeline.";
+            return;
+        }
+        if (employee.is_deleted) {
+            timelineState.textContent = "Job history is only available for active employees.";
+            return;
+        }
+
+        timelineState.textContent = "Loading job timeline...";
+        Promise.all([
+            hrLoadLookups(),
+            fetch(API + "/employee/" + hrEnc(employee.empno) + "/jobhistory?status=active", { headers: customerHeaders() })
+        ]).then(async ([, res]) => {
+            const data = await res.json();
+            if (requestId !== hrProfileRequest || hrProfileEmployee !== employee) return;
+            if (!res.ok) throw new Error(data.error || "Unable to load job timeline.");
+            const rows = data.rows || [];
+            timelineState.textContent = rows.length ? "" : "No job history.";
+            if (!rows.length) return;
+            const current = rows[0];
+            hrEl("hrProfileJob").textContent = `${current.jobcode} - ${current.jobdesc || hjLookup.job.get(current.jobcode) || ""}`.replace(/ - $/, "");
+            hrEl("hrProfileDepartment").textContent = `${current.deptcode} - ${current.deptname || hjLookup.dept.get(current.deptcode) || ""}`.replace(/ - $/, "");
+            hrEl("hrProfileTimeline").replaceChildren(...rows.map((entry, index) => {
+                const item = document.createElement("li");
+                const heading = document.createElement("div");
+                heading.className = "hr-profile-timeline-heading";
+                const job = document.createElement("strong");
+                job.textContent = `${entry.jobcode} - ${entry.jobdesc || hjLookup.job.get(entry.jobcode) || ""}`.replace(/ - $/, "");
+                heading.append(job);
+                if (index === 0) {
+                    const badge = document.createElement("span");
+                    badge.className = "hr-profile-current-badge";
+                    badge.textContent = "Current";
+                    heading.append(badge);
+                }
+                const date = document.createElement("span");
+                date.textContent = hrDate(entry.effdate);
+                const department = document.createElement("span");
+                department.className = "hr-profile-timeline-department";
+                department.textContent = `Department: ${entry.deptcode} - ${entry.deptname || hjLookup.dept.get(entry.deptcode) || ""}`.replace(/ - $/, "");
+                const salary = document.createElement("span");
+                salary.textContent = `Salary: ${entry.salary == null ? "—" : hrMoney.format(Number(entry.salary))}`;
+                item.append(heading, date, department, salary);
+                return item;
+            }));
+        }).catch(err => {
+            if (requestId !== hrProfileRequest || hrProfileEmployee !== employee) return;
+            console.error("Load employee profile error:", err);
+            timelineState.textContent = err.message || "Unable to load job timeline.";
+            timelineState.classList.add("error");
+        });
+    }
+
+    function closeEmployeeProfile() {
+        hrProfileRequest += 1;
+        hrProfileEmployee = null;
+        hrEl("hrProfileModal").classList.add("hidden");
+    }
+
     // ---- Job History (opened from the Employees tab "History" button) ----
     let hjEmp = null, hjStatus = "active", hjRequest = 0;
     const hjLookup = { jobs: [], depts: [], job: new Map(), dept: new Map() };
@@ -1749,8 +1891,9 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             ["active", "inactive", "all"].forEach(status => {
                 const btn = document.querySelector(`[data-hist-status="${status}"]`);
                 const count = data.counts ? data.counts[status] : 0;
-                btn.textContent = `status[0].toUpperCase(){status.slice(1)} (${count})`;
+                btn.textContent = `${status[0].toUpperCase()}${status.slice(1)} (${count})`;
                 btn.classList.toggle("active", hjStatus === status);
+                btn.setAttribute("aria-pressed", String(hjStatus === status));
             });
             if (!data.rows || !data.rows.length) return hjStateRow(body, "No job history.");
             let anyActions = false;
@@ -1798,7 +1941,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         hrOpenForm({
             title: editing ? "Edit Job History" : "Add Job History",
             subtitle: editing ? "To edit job history details, fill out the following." : "To add job history details, fill out the following.",
-            submit: editing ? "Update edit" : "Save",
+            submit: editing ? "Update" : "Save",
             fields: [
                 { name: "empno", label: "Employee Number", readonly: true, full: true },
                 { name: "effdate", label: "Effective Date", type: "date" },
@@ -1862,6 +2005,17 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     hrEl("closeHrHistoryBtn").addEventListener("click", closeJobHistory);
     hrEl("hrHistoryModal").addEventListener("click", e => { if (e.target === hrEl("hrHistoryModal")) closeJobHistory(); });
     hrEl("hrHistoryAddBtn").addEventListener("click", () => hjOpenForm());
+    hrEl("closeHrProfileBtn").addEventListener("click", closeEmployeeProfile);
+    hrEl("hrProfileModal").addEventListener("click", e => { if (e.target === hrEl("hrProfileModal")) closeEmployeeProfile(); });
+    hrEl("hrProfileEditBtn").addEventListener("click", () => {
+        const employee = hrProfileEmployee;
+        if (!employee || !hrHasRight(HR_TABS.employee.rights.edit)) return;
+        closeEmployeeProfile();
+        hrOpenEntityForm(HR_TABS.employee, employee);
+    });
+    document.addEventListener("keydown", e => {
+        if (e.key === "Escape" && !hrEl("hrProfileModal").classList.contains("hidden")) closeEmployeeProfile();
+    });
     document.querySelectorAll("[data-hist-status]").forEach(btn => btn.addEventListener("click", () => {
         hjStatus = btn.dataset.histStatus;
         loadJobHistory();
@@ -1952,16 +2106,6 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
                 
             ]
         },
-        sales: {
-            endpoint: "/sales",
-            body: "salesTableBody",
-            cols: [
-                "id", "salesdate", "custno", "empno",
-                s => statusCell(s.is_deleted ? "inactive" : "active"),
-                "stamp"
-            ]
-        }
-        
         };
         
     // Tracks which table pages have already been loaded successfully
@@ -2020,6 +2164,148 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             setTableState(tbody, "Unable to connect to the server.", cfg.cols.length);
         }
     }
+
+    function canUseSalesRight() {
+        return currentUserModules.has(4) && currentUserRights.has("sales_add");
+    }
+
+    async function loadSales(page) {
+        const requestNo = ++salesRequest;
+        const tbody = document.getElementById("salesTableBody");
+        const search = document.getElementById("salesSearch").value.trim();
+        document.getElementById("newSaleBtn").classList.toggle("hidden", !canUseSalesRight());
+        setTableState(tbody, "Loading...", 4);
+        try {
+            const params = new URLSearchParams({ search, page: String(page) });
+            const response = await fetch(API + "/sales?" + params, { headers: customerHeaders() });
+            const data = await response.json();
+            if (requestNo !== salesRequest) return;
+            if (!response.ok) {
+                tablePagesLoaded.sales = false;
+                return setTableState(tbody, data.error || "Unable to load sales.", 4);
+            }
+
+            tablePagesLoaded.sales = true;
+            salesPage = data.page || 1;
+            const pages = Math.max(Math.ceil((data.total || 0) / (data.pageSize || 20)), 1);
+            document.getElementById("salesPageInfo").textContent = `Page ${salesPage} of ${pages}`;
+            document.getElementById("salesPrev").disabled = salesPage <= 1;
+            document.getElementById("salesNext").disabled = salesPage >= pages;
+            document.getElementById("salesListToolbar").classList.toggle("hidden", pages <= 1);
+            if (salesPage !== page && data.total > 0) return loadSales(pages);
+            if (!data.rows || !data.rows.length) return setTableState(tbody, "No sales found.", 4);
+
+            tbody.replaceChildren(...data.rows.map(sale => {
+                const row = document.createElement("tr");
+                row.append(
+                    createUserCell(sale.transno),
+                    createUserCell(sale.salesdate),
+                    createUserCell(sale.customer_name),
+                    createUserCell(sale.salesperson_name)
+                );
+                return row;
+            }));
+        } catch (error) {
+            if (requestNo !== salesRequest) return;
+            console.error("Load sales error:", error);
+            tablePagesLoaded.sales = false;
+            setTableState(tbody, "Unable to connect to the server.", 4);
+            showConnectionError("sales", () => loadSales(page));
+        }
+    }
+
+    async function openSaleModal() {
+        if (!canUseSalesRight()) return;
+        const modal = document.getElementById("saleModal");
+        const message = document.getElementById("saleMessage");
+        const submit = document.getElementById("saleSubmitBtn");
+        message.textContent = "";
+        submit.disabled = true;
+        document.getElementById("saleForm").reset();
+        document.getElementById("saleTransNo").value = "";
+        const now = new Date();
+        document.getElementById("saleDate").value =
+            `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+        modal.classList.remove("hidden");
+
+        try {
+            const response = await fetch(API + "/sales/options", { headers: customerHeaders() });
+            const data = await response.json();
+            if (!response.ok) {
+                message.textContent = data.error || "Unable to load sale options.";
+                return;
+            }
+            saleOptions = data;
+            document.getElementById("saleTransNo").value = data.nextTransNo;
+            const customerSelect = document.getElementById("saleCustomer");
+            const employeeSelect = document.getElementById("saleEmployee");
+            customerSelect.replaceChildren(new Option("Select a customer", ""));
+            employeeSelect.replaceChildren(new Option("Select a salesperson", ""));
+            data.customers.forEach(customer => customerSelect.add(new Option(
+                `${customer.custno} - ${customer.custname}`, customer.custno
+            )));
+            data.employees.forEach(employee => employeeSelect.add(new Option(
+                `${employee.firstname} ${employee.lastname} (${employee.empno})`.trim(), employee.empno
+            )));
+            if (!data.customers.length || !data.employees.length) {
+                message.textContent = "An active customer and salesperson are required to create a sale.";
+                return;
+            }
+            submit.disabled = false;
+        } catch (error) {
+            console.error("Load sale options error:", error);
+            message.textContent = "Unable to connect to the server.";
+        }
+    }
+
+    document.getElementById("saleForm").addEventListener("submit", async event => {
+        event.preventDefault();
+        if (!saleOptions || !canUseSalesRight()) return;
+        const submit = document.getElementById("saleSubmitBtn");
+        const message = document.getElementById("saleMessage");
+        submit.disabled = true;
+        message.textContent = "";
+        try {
+            const response = await fetch(API + "/sales", {
+                method: "POST",
+                headers: customerHeaders(),
+                body: JSON.stringify({
+                    transno: document.getElementById("saleTransNo").value,
+                    salesdate: document.getElementById("saleDate").value,
+                    custno: document.getElementById("saleCustomer").value,
+                    empno: document.getElementById("saleEmployee").value
+                })
+            });
+            const data = await response.json();
+            if (!response.ok) {
+                message.textContent = data.error || "Unable to create sale.";
+                return;
+            }
+            document.getElementById("saleModal").classList.add("hidden");
+            tablePagesLoaded.sales = false;
+            await loadSales(1);
+        } catch (error) {
+            console.error("Create sale error:", error);
+            message.textContent = "Unable to connect to the server.";
+        } finally {
+            submit.disabled = false;
+        }
+    });
+
+    document.getElementById("newSaleBtn").addEventListener("click", openSaleModal);
+    document.getElementById("closeSaleBtn").addEventListener("click", () =>
+        document.getElementById("saleModal").classList.add("hidden"));
+    document.getElementById("saleModal").addEventListener("click", event => {
+        if (event.target === document.getElementById("saleModal")) {
+            document.getElementById("saleModal").classList.add("hidden");
+        }
+    });
+    document.getElementById("salesSearch").addEventListener("input", () => {
+        clearTimeout(salesTimer);
+        salesTimer = setTimeout(() => loadSales(1), 300);
+    });
+    document.getElementById("salesPrev").addEventListener("click", () => loadSales(salesPage - 1));
+    document.getElementById("salesNext").addEventListener("click", () => loadSales(salesPage + 1));
 
     function setPageEmptyState(page, isEmpty) {
         const cfg = TABLE_PAGES[page];
@@ -2647,6 +2933,52 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     const resendRegistrationMessage = document.getElementById("resendRegistrationMessage");
     let pendingConfirmationEmail = "";
 
+    function signupPasswordRequirements(password, confirmation) {
+        return {
+            length: password.length >= 6,
+            number: /[0-9]/.test(password),
+            uppercase: /[A-Z]/.test(password),
+            match: confirmation.length > 0 && password === confirmation
+        };
+    }
+
+    function updateSignupPasswordFeedback() {
+        const passwordInput = document.getElementById("registerPassword");
+        const confirmationInput = document.getElementById("confirmPassword");
+        const password = passwordInput.value;
+        const confirmation = confirmationInput.value;
+        const requirements = signupPasswordRequirements(password, confirmation);
+        document.querySelectorAll(".password-requirements [data-password-rule]").forEach(rule => {
+            rule.classList.toggle("met", requirements[rule.dataset.passwordRule]);
+        });
+
+        if (password) {
+            const passwordError = !requirements.length
+                ? "Use at least 6 characters."
+                : !requirements.number
+                    ? "Include at least one number (0-9)."
+                    : !requirements.uppercase
+                        ? "Include at least one uppercase letter (A-Z)."
+                        : "";
+            if (passwordError) setFieldError("registerPassword", "registerPasswordError", passwordError);
+            else setFieldValid("registerPassword", "registerPasswordError");
+        } else {
+            clearFieldError("registerPassword", "registerPasswordError");
+            passwordInput.classList.remove("valid");
+        }
+
+        if (confirmation) {
+            if (requirements.match) setFieldValid("confirmPassword", "confirmPasswordError");
+            else setFieldError("confirmPassword", "confirmPasswordError", "Passwords do not match.");
+        } else {
+            clearFieldError("confirmPassword", "confirmPasswordError");
+            confirmationInput.classList.remove("valid");
+        }
+    }
+
+    document.getElementById("registerPassword").addEventListener("input", updateSignupPasswordFeedback);
+    document.getElementById("confirmPassword").addEventListener("input", updateSignupPasswordFeedback);
+
     // Validates email, password and confirmation, then calls /register.
     // New accounts typically wait for admin approval before they can log in.
     document.getElementById("registerForm").addEventListener("submit", async e => {
@@ -2669,15 +3001,20 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             setFieldValid("registerEmail", "registerEmailError");
         }
 
-        if (!pwd || pwd.length < 8) {
-            setFieldError("registerPassword", "registerPasswordError", "Min 8 characters required.");
+        const passwordRequirements = signupPasswordRequirements(pwd, cpwd);
+        if (!passwordRequirements.length || !passwordRequirements.number || !passwordRequirements.uppercase) {
+            setFieldError(
+                "registerPassword",
+                "registerPasswordError",
+                "Password must be at least 6 characters and include a number and an uppercase letter."
+            );
             valid = false;
         } else {
             setFieldValid("registerPassword", "registerPasswordError");
         }
 
-        if (pwd !== cpwd) {
-            setFieldError("confirmPassword", "confirmPasswordError", "Passwords do not match.");
+        if (!passwordRequirements.match) {
+            setFieldError("confirmPassword", "confirmPasswordError", cpwd ? "Passwords do not match." : "Confirm your password.");
             valid = false;
         } else {
             setFieldValid("confirmPassword", "confirmPasswordError");
@@ -2704,6 +3041,7 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
             resendRegistrationConfirmation.classList.remove("hidden");
             document.getElementById("registerForm").reset();
             clearErrors(registerFields);
+            updateSignupPasswordFeedback();
 
         } catch (error) {
             console.error("Registration error:", error);

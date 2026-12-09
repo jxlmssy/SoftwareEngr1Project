@@ -1,0 +1,15 @@
+CREATE OR REPLACE VIEW sales_totals_and_line_amounts AS
+SELECT
+    s.transno,
+    s.salesdate,
+    sd.prodcode,
+    sd.quantity,
+    ph.unitprice,
+    (sd.quantity * ph.unitprice) AS line_amount
+FROM sales s
+JOIN salesdetail sd
+    ON s.transno = sd.transno
+JOIN pricehist ph
+    ON sd.prodcode = ph.prodcode
+WHERE sd.is_deleted = false
+  AND ph.is_deleted = false;

@@ -1,0 +1,14 @@
+-- Employee test
+UPDATE employee
+SET is_deleted = true
+WHERE empno = '00001';
+
+-- Department test
+UPDATE department
+SET is_deleted = true
+WHERE deptcode = 'IT';
+
+-- Job test
+UPDATE job
+SET is_deleted = true
+WHERE jobcode = 'PR2';

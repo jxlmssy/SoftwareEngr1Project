@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Hope, Inc. ERP</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
 
@@ -397,14 +397,30 @@
 </section>
 
 <section id="salesView" class="hidden" data-page-view="sales">
-    <div class="management-heading">
+    <div class="management-heading customer-heading">
         <div>
             <h1>Sales</h1>
             <p>Transaction tracking, revenue performance, and pipeline.</p>
         </div>
+        <div class="customer-controls">
+            <input type="search" id="salesSearch" placeholder="Search sales..." aria-label="Search sales">
+            <button type="button" class="customer-add-btn hidden" id="newSaleBtn">+ New Sale</button>
+        </div>
     </div>
     <div class="users-table-wrap">
-        <p class="users-table-state">Coming soon.</p>
+        <table class="users-table">
+            <thead>
+                <tr><th>Transaction No.</th><th>Sale Date</th><th>Customer</th><th>Salesperson</th></tr>
+            </thead>
+            <tbody id="salesTableBody">
+                <tr><td colspan="4" class="users-table-state">Open Sales to load transactions.</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="list-toolbar hidden" id="salesListToolbar">
+        <button type="button" class="user-action-btn" id="salesPrev">Previous</button>
+        <span id="salesPageInfo"></span>
+        <button type="button" class="user-action-btn" id="salesNext">Next</button>
     </div>
 </section>
 
@@ -486,6 +502,38 @@
                 <input type="text" id="custPayterm" placeholder="e.g. 45D, COD, Prepaid" required></div>
             <button type="submit" class="primary-modal-btn" id="customerSubmitBtn"></button>
             <p class="form-message error" id="customerMessage"></p>
+        </form>
+    </div>
+</div>
+
+<div class="modal-overlay hidden" id="saleModal">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="saleModalTitle">
+        <button type="button" class="modal-close-btn" id="closeSaleBtn" aria-label="Close">&times;</button>
+        <h2 class="modal-title-main" id="saleModalTitle">New Sale</h2>
+        <p class="modal-subtitle">Create a transaction header and assign a customer and salesperson.</p>
+        <form id="saleForm">
+            <div class="form-group">
+                <label for="saleTransNo">Transaction Number</label>
+                <input type="text" id="saleTransNo" readonly required>
+            </div>
+            <div class="form-group">
+                <label for="saleDate">Sale Date</label>
+                <input type="date" id="saleDate" required>
+            </div>
+            <div class="form-group">
+                <label for="saleCustomer">Customer</label>
+                <select id="saleCustomer" required>
+                    <option value="">Select a customer</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="saleEmployee">Salesperson</label>
+                <select id="saleEmployee" required>
+                    <option value="">Select a salesperson</option>
+                </select>
+            </div>
+            <button type="submit" class="primary-modal-btn" id="saleSubmitBtn">Create Sale</button>
+            <p class="form-message error" id="saleMessage" role="alert"></p>
         </form>
     </div>
 </div>
@@ -577,6 +625,50 @@
 </div>
 
 <!-- ===== Human Resources dialogs (one generic add/edit form, one confirm dialog, one job history dialog) ===== -->
+<div class="modal-overlay hidden" id="hrProfileModal">
+    <section class="hr-profile-card" role="dialog" aria-modal="true" aria-labelledby="hrProfileTitle">
+        <button type="button" class="modal-close-btn" id="closeHrProfileBtn" aria-label="Close">&times;</button>
+        <header class="hr-profile-heading">
+            <div>
+                <h2 id="hrProfileTitle">Employee Profile</h2>
+                <p>This is an employee profile with job timeline.</p>
+            </div>
+        </header>
+        <div class="hr-profile-identity">
+            <div class="hr-profile-avatar" aria-hidden="true">
+                <svg xmlns="http://www.w3.org/2000/svg" width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"></circle><path d="M4 21v-2a8 8 0 0 1 16 0v2"></path></svg>
+            </div>
+            <div class="hr-profile-person">
+                <h3 id="hrProfileName"></h3>
+                <p>Employee No. <strong id="hrProfileEmpno"></strong></p>
+                <span class="hr-profile-status" id="hrProfileStatus"></span>
+            </div>
+            <button type="button" class="user-action-btn hidden" id="hrProfileEditBtn">Edit Profile ✎</button>
+        </div>
+        <section class="hr-profile-section">
+            <h3>Personal Information</h3>
+            <dl class="hr-profile-details">
+                <div><dt>Gender</dt><dd id="hrProfileGender"></dd></div>
+                <div><dt>Birth Date</dt><dd id="hrProfileBirthdate"></dd></div>
+                <div><dt>Hire Date</dt><dd id="hrProfileHiredate"></dd></div>
+                <div><dt>Separation Date</dt><dd id="hrProfileSepdate"></dd></div>
+            </dl>
+        </section>
+        <section class="hr-profile-section">
+            <h3>Current Employment</h3>
+            <dl class="hr-profile-employment">
+                <div><dt>Job Position</dt><dd id="hrProfileJob"></dd></div>
+                <div><dt>Department</dt><dd id="hrProfileDepartment"></dd></div>
+            </dl>
+        </section>
+        <section class="hr-profile-section hr-profile-timeline-section">
+            <h3>Job Timeline</h3>
+            <p class="hr-profile-timeline-state" id="hrProfileTimelineState" role="status"></p>
+            <ol class="hr-profile-timeline" id="hrProfileTimeline"></ol>
+        </section>
+    </section>
+</div>
+
 <div class="modal-overlay hidden price-editor-overlay" id="hrFormModal">
     <section class="modal-card hr-form-card" role="dialog" aria-modal="true" aria-labelledby="hrFormTitle">
         <button type="button" class="modal-close-btn" id="closeHrFormBtn" aria-label="Close">&times;</button>
@@ -613,10 +705,12 @@
             </div>
         </div>
         <p class="form-message error" id="hrHistoryMessage" role="alert"></p>
-        <div class="price-history-tabs" role="group" aria-label="Filter job history">
-            <button type="button" data-hist-status="active">Active (0)</button>
-            <button type="button" data-hist-status="inactive">Inactive (0)</button>
-            <button type="button" data-hist-status="all">All (0)</button>
+        <div class="price-history-tabs">
+            <div class="price-status-filter" role="group" aria-label="Filter job history">
+                <button type="button" class="active" data-hist-status="active" aria-pressed="true">Active (0)</button>
+                <button type="button" data-hist-status="inactive" aria-pressed="false">Inactive (0)</button>
+                <button type="button" data-hist-status="all" aria-pressed="false">All (0)</button>
+            </div>
             <button type="button" class="price-add-btn hidden" id="hrHistoryAddBtn">+ Add History</button>
         </div>
         <div class="price-history-table-wrap">
@@ -811,6 +905,12 @@
                             <button type="button" class="toggle-password" data-target="confirmPassword">Show</button>
                         </div>
                         <small class="field-error" id="confirmPasswordError"></small>
+                        <ul class="password-requirements" aria-label="Password requirements">
+                            <li data-password-rule="length">At least 6 characters long</li>
+                            <li data-password-rule="number">Contains at least 1 number (0-9)</li>
+                            <li data-password-rule="uppercase">Contains at least 1 uppercase letter (A-Z)</li>
+                            <li data-password-rule="match">Passwords match</li>
+                        </ul>
                     </div>
 
                     <button type="submit" class="primary-modal-btn">Create Account</button>

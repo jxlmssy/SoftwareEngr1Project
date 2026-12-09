@@ -1,0 +1,123 @@
+-- =====================================
+-- AUDIT LOG - ALL RECORDS
+-- =====================================
+
+SELECT
+    table_name,
+    action,
+    record_key,
+    action_by,
+    action_at
+FROM audit_log
+ORDER BY action_at DESC;
+
+
+-- =====================================
+-- FILTER BY TABLE
+-- =====================================
+
+SELECT
+    table_name,
+    action,
+    record_key,
+    action_by,
+    action_at
+FROM audit_log
+WHERE table_name = 'customer'
+ORDER BY action_at DESC;
+
+
+-- =====================================
+-- FILTER BY ACTION
+-- =====================================
+
+SELECT
+    table_name,
+    action,
+    record_key,
+    action_by,
+    action_at
+FROM audit_log
+WHERE action = 'DELETE'
+ORDER BY action_at DESC;
+
+
+-- =====================================
+-- FILTER BY USER
+-- =====================================
+
+SELECT
+    table_name,
+    action,
+    record_key,
+    action_by,
+    action_at
+FROM audit_log
+WHERE action_by = 'system'
+ORDER BY action_at DESC;
+
+
+-- =====================================
+-- FILTER BY DATE RANGE
+-- =====================================
+
+SELECT
+    table_name,
+    action,
+    record_key,
+    action_by,
+    action_at
+FROM audit_log
+WHERE action_at BETWEEN '2026-10-01' AND '2026-12-31'
+ORDER BY action_at DESC;
+
+
+-- =====================================
+-- FILTER BY TABLE + ACTION
+-- =====================================
+
+SELECT
+    table_name,
+    action,
+    record_key,
+    action_by,
+    action_at
+FROM audit_log
+WHERE table_name = 'customer'
+  AND action = 'DELETE'
+ORDER BY action_at DESC;
+
+
+-- =====================================
+-- FILTER BY TABLE + DATE RANGE
+-- =====================================
+
+SELECT
+    table_name,
+    action,
+    record_key,
+    action_by,
+    action_at
+FROM audit_log
+WHERE table_name = 'product'
+  AND action_at BETWEEN '2026-10-01' AND '2026-12-31'
+ORDER BY action_at DESC;
+
+
+-- =====================================
+-- COMPLETE FILTER EXAMPLE
+-- TABLE + ACTION + USER + DATE RANGE
+-- =====================================
+
+SELECT
+    table_name,
+    action,
+    record_key,
+    action_by,
+    action_at
+FROM audit_log
+WHERE table_name = 'customer'
+  AND action = 'DELETE'
+  AND action_by = 'system'
+  AND action_at BETWEEN '2026-10-01' AND '2026-12-31'
+ORDER BY action_at DESC;
