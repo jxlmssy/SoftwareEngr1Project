@@ -2706,6 +2706,43 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     const employeeReportCells = e => [e.empno, e.lastname, e.firstname, e.gender, e.birthdate, e.hiredate];
 
     const REPORTS = {
+        "top-customers": {
+            right: "reports_top_customers",
+            title: "Top Customers by Sales",
+            subtitle: "Total sales per customer from active sales, highest first.",
+            endpoint: "/reports/top-customers",
+            dateFilters: true,
+            empty: "No sales data for this period.",
+            columns: [{ label: "Rank" }, { label: "Cust No" }, { label: "Customer Name" }, { label: "Total Sales", numeric: true }],
+            cells: c => [c.rank, c.custno, c.custname, formatMoney(c.total_sales)]
+        },
+        "top-products": {
+            right: "reports_top_products",
+            title: "Top Products by Sales Amount",
+            subtitle: "Quantity sold and sales amount per product from active sales, highest amount first.",
+            endpoint: "/reports/top-products",
+            dateFilters: true,
+            empty: "No sales data for this period.",
+            columns: [{ label: "Rank" }, { label: "PR Code" }, { label: "Description" },
+                { label: "Qty Sold", numeric: true }, { label: "Sales Amount", numeric: true }],
+            cells: p => [p.rank, p.prodcode, p.description, formatQuantity(p.qty_sold), formatMoney(p.sales_amount)]
+        },
+        "top-sales": {
+            right: "reports_top_sales",
+            title: "Top Sales",
+            subtitle: "Active sales ranked by sale total, highest first.",
+            endpoint: "/reports/top-sales",
+            dateFilters: true,
+            empty: "No sales data for this period.",
+            columns: [{ label: "Rank" }, { label: "Trans No" }, { label: "Sales Date" }, { label: "Customer" },
+                { label: "Employee" }, { label: "Total", numeric: true }],
+            cells: s => [
+                s.rank, s.transno, s.salesdate,
+                s.custname ? `${s.custno} - ${s.custname}` : s.custno,
+                s.employee_name ? `${s.empno} - ${s.employee_name}` : s.empno,
+                formatMoney(s.total)
+            ]
+        },
         "product-master-list": {
             right: "reports_product_master_list",
             title: "Product Master List (Current Price)",
@@ -2804,6 +2841,8 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         document.getElementById("reportTableHead").replaceChildren(createReportHeaderRow(report));
         const isJobHistory = key === "employee-jobhistory";
         document.getElementById("reportEmployeeFilter").classList.toggle("hidden", !isJobHistory);
+        document.getElementById("reportDateFilters").classList.toggle("hidden", !report.dateFilters);
+        document.getElementById("reportFilterError").textContent = "";
         if (isJobHistory) {
             loadReportEmployees();
             loadJobHistoryReport();
@@ -2864,11 +2903,65 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     async function loadReport() {
         const report = REPORTS[activeReport];
         const requestId = ++reportRequest;
-        const data = await fetchReport(report.endpoint, report, requestId);
+        let path = report.endpoint;
+        if (report.dateFilters) {
+            const filters = readReportFilters();
+            if (filters.error) {
+                setReportActionsEnabled(false);
+                setReportState(filters.error, report.columns.length);
+                return;
+            }
+            path += "?" + new URLSearchParams({ from: filters.from, to: filters.to, top: String(filters.top) });
+            // The period and Top N appear under the title, so they are printed too
+            document.getElementById("reportSubtitle").textContent =
+                `${report.subtitle} Period: ${describePeriod(filters)} · Top ${filters.top}`;
+        }
+        const data = await fetchReport(path, report, requestId);
         if (!data) return;
         renderReportRows(report, data.rows || []);
         setReportActionsEnabled(true);
     }
+
+    // Reads and checks From / To / Top N. Returns { from, to, top } or { error }.
+    function readReportFilters() {
+        const fromInput = document.getElementById("reportFrom");
+        const toInput = document.getElementById("reportTo");
+        const topInput = document.getElementById("reportTop");
+        const from = fromInput.value;
+        const to = toInput.value;
+        const topText = topInput.value.trim();
+        let error = "";
+        // A partly typed date leaves value empty but marks the input invalid
+        if (fromInput.validity.badInput) error = "Enter a valid From date.";
+        else if (toInput.validity.badInput) error = "Enter a valid To date.";
+        else if (from && to && from > to) error = "The From date must be on or before the To date.";
+        else if (!/^\d+$/.test(topText) || Number(topText) < 1 || Number(topText) > 100) {
+            error = "Top N must be a whole number from 1 to 100.";
+        }
+        fromInput.classList.toggle("invalid", error.includes("From"));
+        toInput.classList.toggle("invalid", error.includes("To date"));
+        topInput.classList.toggle("invalid", error.startsWith("Top N"));
+        document.getElementById("reportFilterError").textContent = error;
+        return error ? { error } : { from, to, top: Number(topText) };
+    }
+
+    function describePeriod({ from, to }) {
+        if (from && to) return `${from} to ${to}`;
+        if (from) return `from ${from}`;
+        if (to) return `up to ${to}`;
+        return "all dates";
+    }
+
+    let reportTopTimer;
+    const reloadFilteredReport = () => {
+        if (activeReport && REPORTS[activeReport].dateFilters) loadReport();
+    };
+    document.getElementById("reportFrom").addEventListener("change", reloadFilteredReport);
+    document.getElementById("reportTo").addEventListener("change", reloadFilteredReport);
+    document.getElementById("reportTop").addEventListener("input", () => {
+        clearTimeout(reportTopTimer);
+        reportTopTimer = setTimeout(reloadFilteredReport, 400);
+    });
 
     async function loadReportEmployees() {
         if (reportEmployeesLoaded) return;

@@ -1548,46 +1548,71 @@ async function loadActiveSaleForDetails(transno, res) {
 
 const roundMoney = amount => Math.round(amount * 100) / 100;
 
-// Returns Map(transno -> sale total) for the given sales (each needs transno
-// and salesdate). A total is the sum of the sale's active line totals, using
-// each product's latest active price on or before that sale's own date.
-async function salesTotals(sales) {
-    const totals = new Map();
-    if (!sales.length) return totals;
+// Fetches every row of a Supabase query, 1000 rows at a time (the API limit).
+// makeQuery must return a fresh, ordered query each call.
+async function fetchAllRows(makeQuery) {
+    const batchSize = 1000;
+    const rows = [];
+    for (let from = 0; ; from += batchSize) {
+        const { data, error } = await makeQuery().range(from, from + batchSize - 1);
+        if (error) throw error;
+        rows.push(...(data || []));
+        if (!data || data.length < batchSize) return rows;
+    }
+}
+
+// Returns the active line items of the given sales (each needs transno and
+// salesdate), each with unitprice and amount = quantity x unit price. The
+// unit price is the product's latest active price on or before that sale's
+// own date; lines with no such price get unitprice null and amount 0.
+async function pricedSaleLines(sales) {
+    if (!sales.length) return [];
     const salesDates = new Map(sales.map(sale => [sale.transno, sale.salesdate]));
 
-    const { data: lines, error } = await admin.from("salesdetail")
-        .select("transno, prodcode, quantity")
-        .in("transno", [...salesDates.keys()])
-        .eq("is_deleted", false);
-    if (error) throw error;
-    if (!lines || !lines.length) return totals;
+    // Query in chunks so the transno list never makes the request URL too long
+    const transnos = [...salesDates.keys()];
+    const lines = [];
+    for (let i = 0; i < transnos.length; i += 200) {
+        const chunk = transnos.slice(i, i + 200);
+        lines.push(...await fetchAllRows(() => admin.from("salesdetail")
+            .select("transno, prodcode, quantity")
+            .in("transno", chunk)
+            .eq("is_deleted", false)
+            .order("transno").order("prodcode")));
+    }
+    if (!lines.length) return [];
 
     // Price history per product, newest first
-    const pricesByProduct = new Map();
     const prodcodes = [...new Set(lines.map(line => line.prodcode))];
-    const batchSize = 1000; // Supabase returns at most 1000 rows per request
-    for (let from = 0; ; from += batchSize) {
-        const { data, error: priceError } = await admin.from("pricehist")
+    const pricesByProduct = new Map();
+    for (let i = 0; i < prodcodes.length; i += 200) {
+        const chunk = prodcodes.slice(i, i + 200);
+        const prices = await fetchAllRows(() => admin.from("pricehist")
             .select("prodcode, effdate, unitprice")
-            .in("prodcode", prodcodes)
+            .in("prodcode", chunk)
             .eq("is_deleted", false)
             .order("effdate", { ascending: false })
-            .order("prodcode")
-            .range(from, from + batchSize - 1);
-        if (priceError) throw priceError;
-        for (const row of data || []) {
+            .order("prodcode"));
+        for (const row of prices) {
             if (!pricesByProduct.has(row.prodcode)) pricesByProduct.set(row.prodcode, []);
             pricesByProduct.get(row.prodcode).push(row);
         }
-        if (!data || data.length < batchSize) break;
     }
 
-    for (const line of lines) {
+    return lines.map(line => {
         const salesdate = salesDates.get(line.transno);
         const price = (pricesByProduct.get(line.prodcode) || []).find(row => row.effdate <= salesdate);
-        if (!price) continue; // no price as of the sale date: line contributes nothing
-        totals.set(line.transno, (totals.get(line.transno) || 0) + Number(line.quantity) * Number(price.unitprice));
+        const quantity = Number(line.quantity);
+        const unitprice = price ? Number(price.unitprice) : null;
+        return { ...line, quantity, unitprice, amount: unitprice === null ? 0 : quantity * unitprice };
+    });
+}
+
+// Returns Map(transno -> sale total): the sum of the sale's active line totals.
+async function salesTotals(sales) {
+    const totals = new Map();
+    for (const line of await pricedSaleLines(sales)) {
+        totals.set(line.transno, (totals.get(line.transno) || 0) + line.amount);
     }
     for (const [transno, total] of totals) totals.set(transno, roundMoney(total));
     return totals;
@@ -1929,6 +1954,135 @@ app.get("/api/reports/employee-jobhistory/:empno", requireAuth, requirePasswordS
         res.status(500).json({ error: "Unable to load job history." });
     }
 });
+
+// ----- Sales-based reports (Top Customers, Top Products, Top Sales) -----
+// Filters: from / to (YYYY-MM-DD, either may be empty) limit by sales date;
+// top (1-100, default 10) limits the number of rows. Only active sales and
+// active line items count. Rows with a zero amount are left out.
+
+const REPORT_MAX_TOP = 100;
+
+// Returns { from, to, top } or { error } for a 400 response.
+function parseReportFilters(query) {
+    const from = String(query.from || "").trim();
+    const to = String(query.to || "").trim();
+    const topText = String(query.top ?? "").trim() || "10";
+    if (from && !isValidEffectiveDate(from)) return { error: "Enter a valid From date." };
+    if (to && !isValidEffectiveDate(to)) return { error: "Enter a valid To date." };
+    if (from && to && from > to) return { error: "The From date must be on or before the To date." };
+    if (!/^\d+$/.test(topText) || Number(topText) < 1 || Number(topText) > REPORT_MAX_TOP) {
+        return { error: `Top N must be a whole number from 1 to ${REPORT_MAX_TOP}.` };
+    }
+    return { from, to, top: Number(topText) };
+}
+
+// Active sales whose sales date is within the optional range.
+function loadReportSales({ from, to }) {
+    return fetchAllRows(() => {
+        let query = admin.from("sales")
+            .select("transno, salesdate, custno, empno")
+            .eq("is_deleted", false);
+        if (from) query = query.gte("salesdate", from);
+        if (to) query = query.lte("salesdate", to);
+        return query.order("transno");
+    });
+}
+
+// Wraps a sales report handler with filter validation and error handling.
+function salesReport(name, build) {
+    return async (req, res) => {
+        const filters = parseReportFilters(req.query);
+        if (filters.error) return res.status(400).json({ error: filters.error });
+        try {
+            const rows = await build(filters);
+            res.json({ rows, filters });
+        } catch (error) {
+            console.error(`${name} report error:`, error);
+            res.status(500).json({ error: `Unable to load ${name.toLowerCase()}.` });
+        }
+    };
+}
+
+// Looks up display names: Map(code -> name) for customers / employees.
+async function customerNameMap(custnos) {
+    if (!custnos.length) return new Map();
+    const rows = await fetchAllRows(() => admin.from("customer")
+        .select("custno, custname").in("custno", custnos).order("custno"));
+    return new Map(rows.map(row => [row.custno, row.custname]));
+}
+
+async function employeeNameMap(empnos) {
+    if (!empnos.length) return new Map();
+    const rows = await fetchAllRows(() => admin.from("employee")
+        .select("empno, firstname, lastname").in("empno", empnos).order("empno"));
+    return new Map(rows.map(row => [row.empno, `${row.firstname || ""} ${row.lastname || ""}`.trim()]));
+}
+
+const addRanks = rows => rows.map((row, index) => ({ rank: index + 1, ...row }));
+
+// Top Customers: total sales per customer, highest first.
+app.get("/api/reports/top-customers", requireAuth, requirePasswordSet, requireReport("reports_top_customers"),
+    salesReport("Top customers", async filters => {
+        const sales = await loadReportSales(filters);
+        const totals = await salesTotals(sales);
+        const byCustomer = new Map();
+        for (const sale of sales) {
+            const total = totals.get(sale.transno) || 0;
+            byCustomer.set(sale.custno, (byCustomer.get(sale.custno) || 0) + total);
+        }
+        const ranked = [...byCustomer]
+            .map(([custno, total]) => ({ custno, total_sales: roundMoney(total) }))
+            .filter(row => row.total_sales > 0)
+            .sort((a, b) => b.total_sales - a.total_sales || a.custno.localeCompare(b.custno))
+            .slice(0, filters.top);
+        const names = await customerNameMap(ranked.map(row => row.custno));
+        return addRanks(ranked.map(row => ({ ...row, custname: names.get(row.custno) || "" })));
+    }));
+
+// Top Products: quantity sold and sales amount per product, highest amount first.
+app.get("/api/reports/top-products", requireAuth, requirePasswordSet, requireReport("reports_top_products"),
+    salesReport("Top products", async filters => {
+        const lines = await pricedSaleLines(await loadReportSales(filters));
+        const byProduct = new Map();
+        for (const line of lines) {
+            const entry = byProduct.get(line.prodcode) || { prodcode: line.prodcode, qty_sold: 0, sales_amount: 0 };
+            entry.qty_sold += line.quantity;
+            entry.sales_amount += line.amount;
+            byProduct.set(line.prodcode, entry);
+        }
+        const ranked = [...byProduct.values()]
+            .map(row => ({ ...row, sales_amount: roundMoney(row.sales_amount) }))
+            .filter(row => row.sales_amount > 0)
+            .sort((a, b) => b.sales_amount - a.sales_amount || a.prodcode.localeCompare(b.prodcode))
+            .slice(0, filters.top);
+        const products = ranked.length
+            ? await fetchAllRows(() => admin.from("product").select("prodcode, description")
+                .in("prodcode", ranked.map(row => row.prodcode)).order("prodcode"))
+            : [];
+        const descriptions = new Map(products.map(row => [row.prodcode, row.description]));
+        return addRanks(ranked.map(row => ({ ...row, description: descriptions.get(row.prodcode) || "" })));
+    }));
+
+// Top Sales: active sales ranked by sale total, highest first.
+app.get("/api/reports/top-sales", requireAuth, requirePasswordSet, requireReport("reports_top_sales"),
+    salesReport("Top sales", async filters => {
+        const sales = await loadReportSales(filters);
+        const totals = await salesTotals(sales);
+        const ranked = sales
+            .map(sale => ({ ...sale, total: totals.get(sale.transno) || 0 }))
+            .filter(sale => sale.total > 0)
+            .sort((a, b) => b.total - a.total || a.transno.localeCompare(b.transno))
+            .slice(0, filters.top);
+        const [customers, employees] = await Promise.all([
+            customerNameMap([...new Set(ranked.map(sale => sale.custno).filter(Boolean))]),
+            employeeNameMap([...new Set(ranked.map(sale => sale.empno).filter(Boolean))])
+        ]);
+        return addRanks(ranked.map(sale => ({
+            ...sale,
+            custname: customers.get(sale.custno) || "",
+            employee_name: employees.get(sale.empno) || ""
+        })));
+    }));
 
 // Add a new customer. Validates that all fields are filled and that the customer number is unique. Only users with the "customer_add" right can add customers.
 app.post("/api/customer", requireAuth, requirePasswordSet, requireRight(1, "customer_add"), async (req, res) => {
