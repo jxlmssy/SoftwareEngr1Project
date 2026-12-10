@@ -3918,14 +3918,45 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     dashSidebar.addEventListener("click", e => { if (e.target.closest("[data-dashboard-page]")) closeSidebarOnSmallScreen(); });
     dashboardView.querySelector(".dash-content").addEventListener("click", closeSidebarOnSmallScreen);
 
-    // Logout: tell the server, clear local session data and state, return to landing page
-    document.getElementById("logoutBtn").addEventListener("click", async () => {
+    // Logout: ask first, then tell the server, clear local session data and
+    // state, and return to the landing page
+    const logoutModal = document.getElementById("logoutConfirmModal");
+    const confirmLogoutBtn = document.getElementById("confirmLogoutBtn");
+    const logoutBtn = document.getElementById("logoutBtn");
+
+    function openLogoutConfirm() {
+        confirmLogoutBtn.disabled = false;
+        confirmLogoutBtn.textContent = "Log out";
+        logoutModal.classList.remove("hidden");
+        document.getElementById("cancelLogoutBtn").focus(); // safe default for Enter
+    }
+
+    function closeLogoutConfirm() {
+        if (confirmLogoutBtn.disabled) return; // already logging out
+        logoutModal.classList.add("hidden");
+        logoutBtn.focus();
+    }
+
+    async function logOut() {
+        confirmLogoutBtn.disabled = true;
+        confirmLogoutBtn.textContent = "Logging out...";
         const token = sessionStorage.getItem("access_token");
         await post("/logout", {}, token).catch(() => {});
         clearSession();
         currentUserRole = "user";
         resetDashboardState();
+        logoutModal.classList.add("hidden");
+        confirmLogoutBtn.disabled = false;
         navigateToLanding();
+    }
+
+    logoutBtn.addEventListener("click", openLogoutConfirm);
+    confirmLogoutBtn.addEventListener("click", logOut);
+    document.getElementById("cancelLogoutBtn").addEventListener("click", closeLogoutConfirm);
+    document.getElementById("closeLogoutConfirmBtn").addEventListener("click", closeLogoutConfirm);
+    logoutModal.addEventListener("click", event => { if (event.target === logoutModal) closeLogoutConfirm(); });
+    document.addEventListener("keydown", event => {
+        if (event.key === "Escape" && !logoutModal.classList.contains("hidden")) closeLogoutConfirm();
     });
 
     // Sidebar buttons switch dashboard pages
@@ -4099,7 +4130,18 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
         }
     });
 
-    // SIGN IN FORM 
+    // Demo accounts box: clicking an account fills the sign-in form
+    document.querySelectorAll("[data-demo-email]").forEach(button => button.addEventListener("click", () => {
+        clearErrors(signInFields);
+        const msg = document.getElementById("signInMessage");
+        msg.textContent = "";
+        msg.className = "form-message";
+        document.getElementById("signInEmail").value = button.dataset.demoEmail;
+        document.getElementById("signInPassword").value = button.dataset.demoPassword;
+        document.querySelector("#signInForm .primary-modal-btn").focus();
+    }));
+
+    // SIGN IN FORM
     // Validates inputs, calls /login, stores the session, and either forces a
     // password change (first login) or opens the dashboard.
     document.getElementById("signInForm").addEventListener("submit", async e => {

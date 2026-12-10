@@ -776,6 +776,18 @@
     </div>
 </div>
 
+<div class="modal-overlay hidden price-action-overlay" id="logoutConfirmModal">
+    <div class="modal-card" role="alertdialog" aria-modal="true" aria-labelledby="logoutConfirmTitle" aria-describedby="logoutConfirmDescription">
+        <button type="button" class="modal-close-btn" id="closeLogoutConfirmBtn" aria-label="Close">&times;</button>
+        <h2 class="modal-title-main" id="logoutConfirmTitle">Log out?</h2>
+        <p class="modal-subtitle" id="logoutConfirmDescription">You'll need to sign in again to get back to your dashboard. Any form you haven't saved will be lost.</p>
+        <div class="customer-confirm-actions">
+            <button type="button" id="cancelLogoutBtn">Stay signed in</button>
+            <button type="button" class="customer-confirm-submit" id="confirmLogoutBtn">Log out</button>
+        </div>
+    </div>
+</div>
+
 <div class="modal-overlay hidden price-action-overlay" id="saleActionModal">
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="saleActionTitle">
         <button type="button" class="modal-close-btn" id="closeSaleActionBtn" aria-label="Close">&times;</button>
@@ -1116,6 +1128,25 @@
                     <button type="submit" class="primary-modal-btn">Log In</button>
                     <p class="form-message" id="signInMessage"></p>
                 </form>
+
+                <div class="demo-accounts" aria-labelledby="demoAccountsTitle">
+                    <p class="demo-accounts-title" id="demoAccountsTitle">Demo accounts <span>· click to fill</span></p>
+                    <button type="button" class="demo-account" data-demo-email="superadmin@hope.com" data-demo-password="superadmin">
+                        <span class="demo-role">Superadmin</span>
+                        <span class="demo-cred">superadmin@hope.com</span>
+                        <span class="demo-cred">superadmin</span>
+                    </button>
+                    <button type="button" class="demo-account" data-demo-email="admin@hope.com" data-demo-password="admin123">
+                        <span class="demo-role">Admin</span>
+                        <span class="demo-cred">admin@hope.com</span>
+                        <span class="demo-cred">admin123</span>
+                    </button>
+                    <button type="button" class="demo-account" data-demo-email="user@hope.com" data-demo-password="user123">
+                        <span class="demo-role">User</span>
+                        <span class="demo-cred">user@hope.com</span>
+                        <span class="demo-cred">user123</span>
+                    </button>
+                </div>
 
                 <div class="or-divider"><span>NEW HERE?</span></div>
 
