@@ -199,6 +199,11 @@
                     <span>User Management</span>
                     <svg class="arrow-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
                 </button>
+                <button type="button" class="sidebar-item hidden" id="auditLogNav" data-dashboard-page="audit">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+                    <span>Audit Log</span>
+                    <svg class="arrow-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+                </button>
 
             </aside>
 
@@ -208,60 +213,22 @@
                     <span>Welcome back, <strong id="bannerUserName">Google</strong>! ✏️</span>
                 </div>
 
-                <div class="dash-cards-grid">
-                    <div class="dash-card card-interactive" data-module-access="3">
-                        <div class="dash-card-header"><span class="dash-card-label">Human Resources</span></div>
-                        <div class="trend-sub">Employees, jobs and departments</div>
-                    </div>
-                    <div class="dash-card card-interactive" data-module-access="5">
-                        <div class="dash-card-header"><span class="dash-card-label">Reports</span></div>
-                        <div class="trend-sub">Top customers, products and sales</div>
-                    </div>
-                    <div class="dash-card card-interactive" data-module-access="1">
-                        <div class="dash-card-header">
-                            <span class="dash-card-label">Total Customers:</span>
-                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-                        </div>
-                        <div class="dash-card-stat">9</div>
-                        <div class="stat-badge green-badge">8 active</div>
-                    </div>
-
-                    <div class="dash-card card-interactive" data-module-access="4">
-                        <div class="dash-card-header">
-                            <span class="dash-card-label">Total Revenue:</span>
-                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-                        </div>
-                        <div class="dash-card-stat">₱68,4k</div>
-                        <div class="stat-trend-row">
-                            <span class="stat-badge green-badge">39.15%</span>
-                            <span class="trend-sub">from last month</span>
-                        </div>
-                    </div>
-
-                    <div class="dash-card card-interactive" data-module-access="2">
-                        <div class="dash-card-header">
-                            <span class="dash-card-label">Products:</span>
-                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-                        </div>
-                        <div class="dash-card-stat">219</div>
-                        <div class="stat-trend-row">
-                            <span class="stat-badge green-badge">24.27%</span>
-                            <span class="trend-sub">this week</span>
-                        </div>
-                    </div>
-
-                    <div class="dash-card card-interactive" data-module-access="4">
-                        <div class="dash-card-header">
-                            <span class="dash-card-label">Open orders:</span>
-                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-                        </div>
-                        <div class="dash-card-stat">61</div>
-                        <div class="stat-trend-row">
-                            <span class="stat-badge green-badge">17.87%</span>
-                            <span class="trend-sub">from last week</span>
-                        </div>
-                    </div>
+                <div class="dash-section hidden" id="quickActionsSection">
+                    <h2 class="dash-section-title">Quick Actions</h2>
+                    <div class="quick-actions" id="quickActions"></div>
                 </div>
+
+                <div class="dash-section">
+                    <h2 class="dash-section-title">Overview</h2>
+                    <div class="dash-cards-grid" id="dashCards"></div>
+                    <p class="dash-empty hidden" id="dashEmpty">No modules have been assigned to your account yet. Ask an administrator for access.</p>
+                </div>
+
+                <div class="dash-section hidden" id="dashChartsSection">
+                    <h2 class="dash-section-title">Insights</h2>
+                    <div class="dash-charts" id="dashCharts"></div>
+                </div>
+                <div class="chart-tooltip hidden" id="chartTooltip" role="status"></div>
                 </section>
                 <section id="userManagementView" class="hidden" data-page-view="users">
                     <div class="management-heading">
@@ -403,17 +370,32 @@
             <p>Transaction tracking, revenue performance, and pipeline.</p>
         </div>
         <div class="customer-controls">
+            <div class="status-filter" id="salesStatusFilter" role="group" aria-label="Filter sales by status">
+                <button type="button" class="status-filter-button active" data-status="active" aria-pressed="true">Active (<span data-count="active">0</span>)</button>
+                <button type="button" class="status-filter-button" data-status="inactive" aria-pressed="false">Inactive (<span data-count="inactive">0</span>)</button>
+                <button type="button" class="status-filter-button" data-status="all" aria-pressed="false">All (<span data-count="all">0</span>)</button>
+            </div>
+            <input type="hidden" id="salesStatus" value="active">
             <input type="search" id="salesSearch" placeholder="Search sales..." aria-label="Search sales">
             <button type="button" class="customer-add-btn hidden" id="newSaleBtn">+ New Sale</button>
         </div>
     </div>
+    <div class="payment-filter" id="salesPaymentFilter" role="group" aria-label="Filter sales by payment status">
+        <span class="payment-filter-label">Payment</span>
+        <button type="button" class="payment-chip all active" data-payment="all" aria-pressed="true">All</button>
+        <button type="button" class="payment-chip unpaid" data-payment="unpaid" aria-pressed="false">Unpaid</button>
+        <button type="button" class="payment-chip partial" data-payment="partial" aria-pressed="false">Partial</button>
+        <button type="button" class="payment-chip overdue" data-payment="overdue" aria-pressed="false">Overdue</button>
+        <button type="button" class="payment-chip paid" data-payment="paid" aria-pressed="false">Paid</button>
+        <button type="button" class="payment-chip overpaid" data-payment="overpaid" aria-pressed="false">Overpaid</button>
+    </div>
     <div class="users-table-wrap">
-        <table class="users-table">
+        <table class="users-table sales-table">
             <thead>
-                <tr><th>Transaction No.</th><th>Sale Date</th><th>Customer</th><th>Salesperson</th></tr>
+                <tr><th>Transaction No.</th><th>Sale Date</th><th>Customer</th><th>Salesperson</th><th>Total</th><th>Balance</th><th>Status</th><th>Payment</th><th>Stamp</th><th id="salesActionHeader">Action</th></tr>
             </thead>
             <tbody id="salesTableBody">
-                <tr><td colspan="4" class="users-table-state">Open Sales to load transactions.</td></tr>
+                <tr><td colspan="10" class="users-table-state">Open Sales to load transactions.</td></tr>
             </tbody>
         </table>
     </div>
@@ -425,14 +407,115 @@
 </section>
 
 <section id="reportsView" class="hidden" data-page-view="reports">
-    <div class="management-heading">
+    <div class="management-heading report-no-print">
         <div>
             <h1>Reports</h1>
             <p>Analytics and exports.</p>
         </div>
     </div>
+    <div class="hr-tabs report-tabs report-no-print" id="reportTabs" role="tablist" aria-label="Reports">
+        <button type="button" class="hr-tab hidden" data-report="top-customers" role="tab">Top Customers</button>
+        <button type="button" class="hr-tab hidden" data-report="product-master-list" role="tab">Product Master List</button>
+        <button type="button" class="hr-tab hidden" data-report="top-products" role="tab">Top Products</button>
+        <button type="button" class="hr-tab hidden" data-report="active-employees" role="tab">Active Employees</button>
+        <button type="button" class="hr-tab hidden" data-report="all-employees" role="tab">All Employees</button>
+        <button type="button" class="hr-tab hidden" data-report="employee-jobhistory" role="tab">Employee Job History</button>
+        <button type="button" class="hr-tab hidden" data-report="top-sales" role="tab">Top Sales</button>
+    </div>
+    <div id="reportPrintArea">
+        <div class="report-heading">
+            <div>
+                <h2 id="reportTitle">Reports</h2>
+                <p id="reportSubtitle"></p>
+                <p class="report-print-meta" id="reportPrintMeta"></p>
+            </div>
+            <div class="report-controls report-no-print">
+                <div class="report-date-filters hidden" id="reportDateFilters">
+                    <label class="report-employee-filter">
+                        <span>From</span>
+                        <input type="date" id="reportFrom">
+                    </label>
+                    <label class="report-employee-filter">
+                        <span>To</span>
+                        <input type="date" id="reportTo">
+                    </label>
+                    <label class="report-employee-filter">
+                        <span>Top N</span>
+                        <input type="number" id="reportTop" min="1" max="100" step="1" value="10" inputmode="numeric">
+                    </label>
+                    <p class="report-filter-error" id="reportFilterError" role="alert"></p>
+                </div>
+                <label class="report-employee-filter hidden" id="reportEmployeeFilter">
+                    <span>Employee</span>
+                    <select id="reportEmployee">
+                        <option value="">Select an employee</option>
+                    </select>
+                </label>
+                <button type="button" class="report-btn" id="reportPrintBtn" disabled>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+                    Print
+                </button>
+                <button type="button" class="report-btn primary" id="reportPdfBtn" disabled>Save as PDF</button>
+            </div>
+        </div>
+        <div class="users-table-wrap report-table-wrap">
+            <table class="users-table report-table">
+                <thead id="reportTableHead"></thead>
+                <tbody id="reportTableBody">
+                    <tr><td class="users-table-state">Open Reports to view a report.</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</section>
+
+<section id="auditView" class="hidden" data-page-view="audit">
+    <div class="management-heading">
+        <div>
+            <h1>Audit Log</h1>
+            <p>Every add, edit, delete and restore recorded by the database. Superadmin only.</p>
+        </div>
+    </div>
+    <div class="audit-filters report-date-filters">
+        <label class="report-employee-filter">
+            <span>Table</span>
+            <select id="auditTable"><option value="">All tables</option></select>
+        </label>
+        <label class="report-employee-filter">
+            <span>Action</span>
+            <select id="auditAction">
+                <option value="">All actions</option>
+                <option value="ADD">Add</option>
+                <option value="EDIT">Edit</option>
+                <option value="DELETE">Delete</option>
+                <option value="RESTORE">Restore</option>
+            </select>
+        </label>
+        <label class="report-employee-filter">
+            <span>From</span>
+            <input type="date" id="auditFrom">
+        </label>
+        <label class="report-employee-filter">
+            <span>To</span>
+            <input type="date" id="auditTo">
+        </label>
+        <button type="button" class="report-btn" id="auditResetBtn">Reset</button>
+        <p class="report-filter-error" id="auditFilterError" role="alert"></p>
+    </div>
     <div class="users-table-wrap">
-        <p class="users-table-state">Coming soon.</p>
+        <table class="users-table audit-table">
+            <thead>
+                <tr><th>Date / Time</th><th>Table</th><th>Action</th><th>Record</th><th>Changes</th><th>By</th></tr>
+            </thead>
+            <tbody id="auditTableBody">
+                <tr><td colspan="6" class="users-table-state">Open Audit Log to view activity.</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="list-toolbar hidden" id="auditListToolbar">
+        <button type="button" class="user-action-btn" id="auditPrev">Previous</button>
+        <span id="auditPageInfo"></span>
+        <button type="button" class="user-action-btn" id="auditNext">Next</button>
     </div>
 </section>
             </main>
@@ -535,6 +618,174 @@
             <button type="submit" class="primary-modal-btn" id="saleSubmitBtn">Create Sale</button>
             <p class="form-message error" id="saleMessage" role="alert"></p>
         </form>
+    </div>
+</div>
+
+<div class="modal-overlay hidden price-history-overlay" id="saleDetailsModal">
+    <section class="price-history-card" role="dialog" aria-modal="true" aria-labelledby="saleDetailsTitle">
+        <button type="button" class="modal-close-btn" id="closeSaleDetailsBtn" aria-label="Close">&times;</button>
+        <div class="price-history-heading">
+            <div>
+                <h2 id="saleDetailsTitle">Sale Details</h2>
+                <p id="saleDetailsSubtitle"></p>
+            </div>
+        </div>
+        <p class="form-message error" id="saleDetailsMessage" role="alert"></p>
+        <div class="price-history-tabs">
+            <div class="price-status-filter" role="group" aria-label="Filter line items">
+                <button type="button" class="active" data-line-status="active" aria-pressed="true">Active (0)</button>
+                <button type="button" data-line-status="inactive" aria-pressed="false">Inactive (0)</button>
+                <button type="button" data-line-status="all" aria-pressed="false">All (0)</button>
+            </div>
+            <button type="button" class="price-add-btn hidden" id="addLineBtn">+ Add Line</button>
+        </div>
+        <div class="price-history-table-wrap">
+            <table class="price-history-table sale-lines-table">
+                <thead>
+                    <tr>
+                        <th>Product</th>
+                        <th class="numeric-cell">Qty</th>
+                        <th class="numeric-cell">Unit Price</th>
+                        <th class="numeric-cell">Line Total</th>
+                        <th>Status</th>
+                        <th>Stamp</th>
+                        <th id="saleLinesActionHeader" class="hidden">Action</th>
+                    </tr>
+                </thead>
+                <tbody id="saleLinesBody"></tbody>
+            </table>
+        </div>
+        <p class="sale-lines-total">Total: <strong id="saleLinesTotal">$0.00</strong></p>
+    </section>
+</div>
+
+<div class="modal-overlay hidden price-history-overlay" id="salePaymentsModal">
+    <section class="price-history-card" role="dialog" aria-modal="true" aria-labelledby="salePaymentsTitle">
+        <button type="button" class="modal-close-btn" id="closeSalePaymentsBtn" aria-label="Close">&times;</button>
+        <div class="price-history-heading">
+            <div>
+                <h2 id="salePaymentsTitle">Payment Details</h2>
+                <p id="salePaymentsSubtitle"></p>
+            </div>
+        </div>
+        <p class="form-message error" id="salePaymentsMessage" role="alert"></p>
+        <div class="price-history-tabs">
+            <div class="price-status-filter" role="group" aria-label="Filter payments">
+                <button type="button" class="active" data-payment-status="active" aria-pressed="true">Active (0)</button>
+                <button type="button" data-payment-status="inactive" aria-pressed="false">Inactive (0)</button>
+                <button type="button" data-payment-status="all" aria-pressed="false">All (0)</button>
+            </div>
+            <button type="button" class="price-add-btn hidden" id="addPaymentBtn">+ Add Payment</button>
+        </div>
+        <div class="price-history-table-wrap">
+            <table class="price-history-table sale-lines-table">
+                <thead>
+                    <tr>
+                        <th>OR Number</th>
+                        <th>Pay Date</th>
+                        <th class="numeric-cell">Amount</th>
+                        <th>Status</th>
+                        <th>Stamp</th>
+                    </tr>
+                </thead>
+                <tbody id="salePaymentsBody"></tbody>
+            </table>
+        </div>
+        <div class="payment-summary">
+            <p>Sale Total: <strong id="salePaymentsTotal">$0.00</strong></p>
+            <p>Paid: <strong id="salePaymentsPaid">$0.00</strong></p>
+            <p class="payment-summary-balance">Balance: <strong id="salePaymentsBalance">$0.00</strong>
+                <span class="status-badge hidden" id="salePaymentsBadge"></span></p>
+        </div>
+    </section>
+</div>
+
+<div class="modal-overlay hidden price-editor-overlay" id="paymentFormModal">
+    <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="paymentFormTitle">
+        <button type="button" class="modal-close-btn" id="closePaymentFormBtn" aria-label="Close">&times;</button>
+        <h2 class="modal-title-main" id="paymentFormTitle">Add Payment</h2>
+        <p class="modal-subtitle">To add payment, fill out the following.</p>
+        <form id="paymentForm" novalidate>
+            <p class="payment-fully-paid hidden" id="paymentFullyPaid" role="status">This sale is already fully paid.</p>
+            <div class="form-group">
+                <label for="paymentTransNo">Transaction Number</label>
+                <input type="text" id="paymentTransNo" readonly>
+            </div>
+            <div class="form-group">
+                <label for="paymentOrNo">OR Number</label>
+                <input type="text" id="paymentOrNo" placeholder="e.g. OR000166" maxlength="8" autocomplete="off" required>
+            </div>
+            <div class="form-group">
+                <label for="paymentDate">Payment Date</label>
+                <input type="date" id="paymentDate" required>
+            </div>
+            <div class="form-group">
+                <label for="paymentAmount">Amount</label>
+                <span class="price-currency-input">
+                    <span class="price-currency-symbol" aria-hidden="true">$</span>
+                    <input type="number" id="paymentAmount" placeholder="Enter amount" min="0.01" step="0.01" inputmode="decimal" required>
+                </span>
+                <small class="line-price-hint" id="paymentBalanceHint" aria-live="polite"></small>
+            </div>
+            <p class="form-message error" id="paymentFormMessage" role="alert"></p>
+            <button type="submit" class="primary-modal-btn" id="savePaymentBtn">Save Payment</button>
+        </form>
+    </section>
+</div>
+
+<div class="modal-overlay hidden price-editor-overlay" id="lineItemModal">
+    <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="lineItemTitle">
+        <button type="button" class="modal-close-btn" id="closeLineItemBtn" aria-label="Close">&times;</button>
+        <h2 class="modal-title-main" id="lineItemTitle">Add Line Item</h2>
+        <p class="modal-subtitle">Product and quantity.</p>
+        <form id="lineItemForm">
+            <p class="form-message error" id="lineItemMessage" role="alert"></p>
+            <div class="form-group">
+                <label for="lineTransNo">Transaction Number</label>
+                <input type="text" id="lineTransNo" readonly required>
+            </div>
+            <div class="form-group">
+                <label for="lineProduct">Product</label>
+                <select id="lineProduct" required>
+                    <option value="">Select a product</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="lineQuantity">Quantity</label>
+                <input type="number" id="lineQuantity" min="1" max="99999999" step="1" value="1" required>
+                <small class="line-price-hint" id="linePriceHint" aria-live="polite"></small>
+            </div>
+            <div class="customer-confirm-actions">
+                <button type="button" id="cancelLineItemBtn">Cancel</button>
+                <button type="submit" class="customer-confirm-submit restore" id="saveLineItemBtn">Save Line</button>
+            </div>
+        </form>
+    </section>
+</div>
+
+<div class="modal-overlay hidden price-action-overlay" id="lineActionModal">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="lineActionTitle">
+        <button type="button" class="modal-close-btn" id="closeLineActionBtn" aria-label="Close">&times;</button>
+        <h2 class="modal-title-main" id="lineActionTitle"></h2>
+        <p class="modal-subtitle" id="lineActionDescription"></p>
+        <p class="form-message error" id="lineActionMessage" role="alert"></p>
+        <div class="customer-confirm-actions">
+            <button type="button" id="cancelLineActionBtn">Cancel</button>
+            <button type="button" class="customer-confirm-submit" id="confirmLineActionBtn"></button>
+        </div>
+    </div>
+</div>
+
+<div class="modal-overlay hidden price-action-overlay" id="saleActionModal">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="saleActionTitle">
+        <button type="button" class="modal-close-btn" id="closeSaleActionBtn" aria-label="Close">&times;</button>
+        <h2 class="modal-title-main" id="saleActionTitle"></h2>
+        <p class="modal-subtitle" id="saleActionDescription"></p>
+        <p class="form-message error" id="saleActionMessage" role="alert"></p>
+        <div class="customer-confirm-actions">
+            <button type="button" id="cancelSaleActionBtn">Cancel</button>
+            <button type="button" class="customer-confirm-submit" id="confirmSaleActionBtn"></button>
+        </div>
     </div>
 </div>
 

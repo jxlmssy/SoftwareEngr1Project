@@ -100,6 +100,12 @@ function requireAdmin(req, res, next) {
     if (!["admin", "superadmin"].includes(req.profile.role)) return res.status(403).json({ error: "Admins only." });
     next();
 }
+
+// Only superadmins may continue
+function requireSuperadmin(req, res, next) {
+    if (req.profile.role !== "superadmin") return res.status(403).json({ error: "Superadmins only." });
+    next();
+}
  
 // For routes with /:id. Loads the target user and makes sure the caller is
 // allowed to manage them: the target must exist and not be deleted, and only
@@ -185,18 +191,29 @@ function requireModule(moduleId) {
 // user's saved permissions in app_metadata.permissions.
 function requireRight(moduleId, rightName) {
     return async (req, res, next) => {
-        const authUser = req.user;
-        if (!allowedModules(authUser).includes(moduleId)) {
+        if (!allowedModules(req.user).includes(moduleId)) {
             return res.status(403).json({ error: "You do not have access to this module." });
         }
-        const { data, error } = await admin.from("rights_catalogue").select("right_id")
-            .eq("right_name", rightName).eq("is_deleted", false).maybeSingle();
-        const perms = (authUser.app_metadata && authUser.app_metadata.permissions) || [];
-        if (error || !data || !perms.some(p => Number(p.module_id) === moduleId && Number(p.right_id) === Number(data.right_id))) {
+        if (!await userHasRight(req.user, moduleId, rightName)) {
             return res.status(403).json({ error: "You do not have permission to do this." });
         }
         next();
     };
+}
+
+// True when the user has the named right (from rights_catalogue) saved for the module.
+async function userHasRight(authUser, moduleId, rightName) {
+    if (!allowedModules(authUser).includes(moduleId)) return false;
+    const { data, error } = await admin.from("rights_catalogue").select("right_id")
+        .eq("right_name", rightName).eq("is_deleted", false).maybeSingle();
+    if (error || !data) return false;
+    const perms = (authUser.app_metadata && authUser.app_metadata.permissions) || [];
+    return perms.some(p => Number(p.module_id) === moduleId && Number(p.right_id) === Number(data.right_id));
+}
+
+// Restoring a sale: admins and superadmins, or anyone granted "sales_restore".
+async function canRestoreSales(req) {
+    return ["admin", "superadmin"].includes(req.profile.role) || userHasRight(req.user, 4, "sales_restore");
 }
  
 // PUBLIC / AUTH ROUTES
@@ -558,6 +575,99 @@ app.get("/api/dashboard", requireAuth, requirePasswordSet, (req, res) => {
  
 // List all users. Joins app_users (role/status) with Supabase Auth data
 // Admins don't see superadmin accounts.
+// =====================================================================
+// AUDIT LOG (superadmin only)
+// audit_log rows are written by a database trigger on every insert/update.
+// Its record_key column is not filled in, so the key is rebuilt from the
+// row's stored values using each table's primary key columns.
+// =====================================================================
+
+const AUDIT_TABLE_KEYS = {
+    app_users: ["email"],
+    customer: ["custno"],
+    product: ["prodcode"],
+    pricehist: ["prodcode", "effdate"],
+    sales: ["transno"],
+    salesdetail: ["transno", "prodcode"],
+    payment: ["orno"],
+    employee: ["empno"],
+    jobhistory: ["empno", "effdate"],
+    job: ["jobcode"],
+    department: ["deptcode"]
+};
+const AUDIT_ACTIONS = ["ADD", "EDIT", "DELETE", "RESTORE"];
+// Bookkeeping fields that change on every write and add noise to the change list
+const AUDIT_HIDDEN_FIELDS = new Set(["stamp", "updated_at"]);
+
+function auditRecordKey(row) {
+    const values = row.new_values || row.old_values || {};
+    const keys = AUDIT_TABLE_KEYS[row.table_name];
+    if (keys && keys.every(key => values[key] != null)) return keys.map(key => values[key]).join(" / ");
+    return row.record_key && row.record_key !== "N/A" ? row.record_key : "";
+}
+
+// ADD lists the new values. Other actions list only the fields that changed.
+function auditChanges(row) {
+    const oldValues = row.old_values || {};
+    const newValues = row.new_values || {};
+    const fields = [...new Set([...Object.keys(oldValues), ...Object.keys(newValues)])]
+        .filter(field => !AUDIT_HIDDEN_FIELDS.has(field));
+    const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+    return fields
+        .filter(field => row.action === "ADD" ? newValues[field] != null : !same(oldValues[field], newValues[field]))
+        .map(field => ({ field, old: oldValues[field] ?? null, new: newValues[field] ?? null }));
+}
+
+// The date filters are calendar days in Manila time.
+const manilaDayStart = date => `${date}T00:00:00+08:00`;
+
+app.get("/api/admin/audit-log", requireAuth, requirePasswordSet, requireSuperadmin, async (req, res) => {
+    const table = String(req.query.table || "");
+    const action = String(req.query.action || "").toUpperCase();
+    const from = String(req.query.from || "");
+    const to = String(req.query.to || "");
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const pageSize = 25;
+    if (table && !AUDIT_TABLE_KEYS[table]) return res.status(400).json({ error: "Unknown table." });
+    if (action && !AUDIT_ACTIONS.includes(action)) return res.status(400).json({ error: "Unknown action." });
+    if ((from && !isValidEffectiveDate(from)) || (to && !isValidEffectiveDate(to))) {
+        return res.status(400).json({ error: "Enter valid dates." });
+    }
+    if (from && to && from > to) return res.status(400).json({ error: "The From date must be on or before the To date." });
+
+    let query = admin.from("audit_log")
+        .select("audit_id, table_name, action, record_key, old_values, new_values, action_by, action_at", { count: "exact" });
+    if (table) query = query.eq("table_name", table);
+    if (action) query = query.eq("action", action);
+    if (from) query = query.gte("action_at", manilaDayStart(from));
+    if (to) query = query.lt("action_at", manilaDayStart(addDays(to, 1)));
+
+    const start = (page - 1) * pageSize;
+    const { data, count, error } = await query
+        .order("action_at", { ascending: false })
+        .order("audit_id", { ascending: false })
+        .range(start, start + pageSize - 1);
+    if (error) {
+        console.error("Audit log error:", error);
+        return res.status(500).json({ error: "Unable to load the audit log." });
+    }
+    res.json({
+        rows: (data || []).map(row => ({
+            audit_id: row.audit_id,
+            table_name: row.table_name,
+            action: row.action,
+            record_key: auditRecordKey(row),
+            changes: auditChanges(row),
+            action_by: row.action_by,
+            action_at: row.action_at
+        })),
+        tables: Object.keys(AUDIT_TABLE_KEYS),
+        total: count || 0,
+        page,
+        pageSize
+    });
+});
+
 app.get("/api/admin/users", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
     const { data, error } = await admin
         .from("app_users")
@@ -1173,7 +1283,7 @@ app.delete("/api/product/:prodcode/prices/:effdate", requireAuth, requirePasswor
     res.json({ message: "Price marked inactive." });
 });
 
-app.post("/api/product/:prodcode/prices/:effdate/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+app.post("/api/product/:prodcode/prices/:effdate/restore", requireAuth, requirePasswordSet, requireAdmin, requireModule(2), async (req, res) => {
     if (!isValidEffectiveDate(req.params.effdate)) {
         return res.status(400).json({ error: "Enter a valid effective date." });
     }
@@ -1266,7 +1376,7 @@ app.delete("/api/product/:prodcode", requireAuth, requirePasswordSet, requireRig
     res.json({ message: "Product marked inactive." });
 });
 
-app.post("/api/product/:prodcode/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+app.post("/api/product/:prodcode/restore", requireAuth, requirePasswordSet, requireAdmin, requireModule(2), async (req, res) => {
     const { data, error } = await admin.from("product")
         .update({ is_deleted: false })
         .eq("prodcode", req.params.prodcode)
@@ -1313,6 +1423,16 @@ app.get("/api/sales", requireAuth, requirePasswordSet, requireModule(4), async (
     const search = String(req.query.search || "").replace(/["\\%*(),]/g, "").trim().slice(0, 100);
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
     const pageSize = 20;
+    const status = String(req.query.status || "active");
+    if (!["active", "inactive", "all"].includes(status)) {
+        return res.status(400).json({ error: "Status must be active, inactive, or all." });
+    }
+    const payment = String(req.query.payment || "all");
+    if (!["all", ...PAYMENT_STATUSES].includes(payment)) {
+        return res.status(400).json({ error: "Payment must be all, unpaid, partial, overdue, paid, or overpaid." });
+    }
+    // Inactive sales are only listed for users who can restore them
+    const canSeeInactive = await canRestoreSales(req);
 
     try {
         let matchingCustomerNos = [];
@@ -1329,31 +1449,69 @@ app.get("/api/sales", requireAuth, requirePasswordSet, requireModule(4), async (
             matchingEmployeeNos = (employees.data || []).map(row => row.empno);
         }
 
-        let query = admin.from("sales")
-            .select("transno, salesdate, custno, empno", { count: "exact" })
-            .eq("is_deleted", false);
-        if (search) {
-            const filters = [`transno.ilike."%${search}%"`];
-            if (matchingCustomerNos.length) filters.push(`custno.in.(${matchingCustomerNos.join(",")})`);
-            if (matchingEmployeeNos.length) filters.push(`empno.in.(${matchingEmployeeNos.join(",")})`);
-            query = query.or(filters.join(","));
-        }
+        // Applies the search and status filters. isDeleted: false = active,
+        // true = inactive, null = all. Regular users only ever see active sales.
+        const applyFilters = (query, isDeleted) => {
+            if (!canSeeInactive || isDeleted === false) query = query.eq("is_deleted", false);
+            else if (isDeleted === true) query = query.eq("is_deleted", true);
+            if (search) {
+                const filters = [`transno.ilike."%${search}%"`];
+                if (matchingCustomerNos.length) filters.push(`custno.in.(${matchingCustomerNos.join(",")})`);
+                if (matchingEmployeeNos.length) filters.push(`empno.in.(${matchingEmployeeNos.join(",")})`);
+                query = query.or(filters.join(","));
+            }
+            return query;
+        };
+        const countSales = isDeleted =>
+            applyFilters(admin.from("sales").select("transno", { count: "exact", head: true }), isDeleted);
+
         const from = (page - 1) * pageSize;
-        const { data: rows, count, error } = await query
-            .order("salesdate", { ascending: false })
-            .order("transno", { ascending: false })
-            .range(from, from + pageSize - 1);
-        if (error) throw error;
+        const statusFilter = status === "active" ? false : status === "inactive" ? true : null;
+        const saleColumns = "transno, salesdate, custno, empno, is_deleted, stamp";
+        const [rowsResult, activeCount, inactiveCount, allCount] = await Promise.all([
+            // With a payment filter, every matching sale is loaded (below) instead of one page
+            // Users who cannot see inactive sales get an empty Inactive tab (not active rows)
+            payment === "all" && !(statusFilter === true && !canSeeInactive)
+                ? applyFilters(admin.from("sales").select(saleColumns, { count: "exact" }), statusFilter)
+                    .order("transno", { ascending: false })
+                    .range(from, from + pageSize - 1)
+                : Promise.resolve({ data: null, count: 0, error: null }),
+            countSales(false),
+            canSeeInactive ? countSales(true) : Promise.resolve({ count: 0, error: null }),
+            countSales(null)
+        ]);
+        const queryError = rowsResult.error || activeCount.error || inactiveCount.error || allCount.error;
+        if (queryError) throw queryError;
+        let { data: rows, count } = rowsResult;
+        let balances;
+
+        if (payment !== "all") {
+            // Payment status depends on totals and payments, so it is worked out for
+            // every matching sale and then paged here. Inactive sales have no
+            // payment status, so they never match a payment filter.
+            const matching = statusFilter === true ? [] : await fetchAllRows(() =>
+                applyFilters(admin.from("sales").select(saleColumns), false).order("transno", { ascending: false }));
+            balances = await saleBalances(matching);
+            const filtered = matching.filter(sale => balances.get(sale.transno).payment_status === payment);
+            count = filtered.length;
+            rows = filtered.slice(from, from + pageSize);
+        }
+        const counts = {
+            active: activeCount.count || 0,
+            inactive: inactiveCount.count || 0,
+            all: allCount.count || 0
+        };
 
         const customerNos = [...new Set((rows || []).map(row => row.custno).filter(Boolean))];
         const employeeNos = [...new Set((rows || []).map(row => row.empno).filter(Boolean))];
-        const [customers, employees] = await Promise.all([
+        const [customers, employees, pageBalances] = await Promise.all([
             customerNos.length
                 ? admin.from("customer").select("custno, custname").in("custno", customerNos)
                 : Promise.resolve({ data: [], error: null }),
             employeeNos.length
                 ? admin.from("employee").select("empno, firstname, lastname").in("empno", employeeNos)
-                : Promise.resolve({ data: [], error: null })
+                : Promise.resolve({ data: [], error: null }),
+            balances ? Promise.resolve(balances) : saleBalances(rows || [])
         ]);
         if (customers.error || employees.error) throw customers.error || employees.error;
 
@@ -1363,12 +1521,18 @@ app.get("/api/sales", requireAuth, requirePasswordSet, requireModule(4), async (
             `${employee.firstname || ""} ${employee.lastname || ""}`.trim()
         ]));
         res.json({
-            rows: (rows || []).map(row => ({
-                ...row,
-                customer_name: customerNames.get(row.custno) || row.custno || "",
-                salesperson_name: employeeNames.get(row.empno) || row.empno || ""
-            })),
+            rows: (rows || []).map(row => {
+                const { total, ...balance } = pageBalances.get(row.transno);
+                return {
+                    ...row,
+                    customer_name: customerNames.get(row.custno) || row.custno || "",
+                    salesperson_name: employeeNames.get(row.empno) || row.empno || "",
+                    sale_total: total,
+                    ...balance // paid, balance, due_date, payment_status, payment_note
+                };
+            }),
             total: count || 0,
+            counts,
             page,
             pageSize
         });
@@ -1378,7 +1542,7 @@ app.get("/api/sales", requireAuth, requirePasswordSet, requireModule(4), async (
     }
 });
 
-app.get("/api/sales/options", requireAuth, requirePasswordSet, requireModule(4), async (req, res) => {
+app.get("/api/sales/options", requireAuth, requirePasswordSet, requireRight(4, "sales_add"), async (req, res) => {
     const today = manilaToday();
     try {
         const [customers, employees, nextTransNo] = await Promise.all([
@@ -1452,6 +1616,869 @@ app.post("/api/sales", requireAuth, requirePasswordSet, requireRight(4, "sales_a
     }
 });
 
+// Soft delete: the sale becomes Inactive (the database stamps it DELETE).
+// A sale with active line items or payments cannot be deleted; the database
+// trigger enforces this too, so this check just gives a clearer message.
+app.delete("/api/sales/:transno", requireAuth, requirePasswordSet, requireRight(4, "sales_delete"), async (req, res) => {
+    try {
+        const transno = req.params.transno;
+        const [lines, payments] = await Promise.all([
+            admin.from("salesdetail").select("prodcode", { count: "exact", head: true })
+                .eq("transno", transno).eq("is_deleted", false),
+            admin.from("payment").select("orno", { count: "exact", head: true })
+                .eq("transno", transno).eq("is_deleted", false)
+        ]);
+        if (lines.error || payments.error) throw lines.error || payments.error;
+        if (lines.count || payments.count) {
+            const parts = [];
+            if (lines.count) parts.push(`${lines.count} active line item${lines.count === 1 ? "" : "s"}`);
+            if (payments.count) parts.push(`${payments.count} active payment${payments.count === 1 ? "" : "s"}`);
+            return res.status(409).json({
+                error: `Cannot delete this sale while it has ${parts.join(" and ")}. Delete them first.`
+            });
+        }
+
+        const { data, error } = await admin.from("sales")
+            .update({ is_deleted: true })
+            .eq("transno", transno)
+            .eq("is_deleted", false)
+            .select("transno, stamp")
+            .maybeSingle();
+        if (error) {
+            const related = String(error.message || "").match(/(\d+) active related record\(s\) still exist/);
+            if (related) {
+                return res.status(409).json({
+                    error: `Cannot delete this sale. ${related[1]} active line item(s) or payment(s) still exist.`
+                });
+            }
+            throw error;
+        }
+        if (!data) return res.status(404).json({ error: "Active sale not found." });
+        res.json({ sale: data, message: "Sale marked inactive." });
+    } catch (error) {
+        console.error("Delete sale error:", error);
+        res.status(500).json({ error: "Unable to delete sale." });
+    }
+});
+
+// Restore: the sale becomes Active again (the database stamps it RESTORE).
+app.post("/api/sales/:transno/restore", requireAuth, requirePasswordSet, requireModule(4), async (req, res) => {
+    try {
+        if (!await canRestoreSales(req)) {
+            return res.status(403).json({ error: "You do not have permission to do this." });
+        }
+        const { data, error } = await admin.from("sales")
+            .update({ is_deleted: false })
+            .eq("transno", req.params.transno)
+            .eq("is_deleted", true)
+            .select("transno, stamp")
+            .maybeSingle();
+        if (error) throw error;
+        if (!data) return res.status(404).json({ error: "Inactive sale not found." });
+        res.json({ sale: data, message: "Sale restored." });
+    } catch (error) {
+        console.error("Restore sale error:", error);
+        res.status(500).json({ error: "Unable to restore sale." });
+    }
+});
+
+// =====================================================================
+// SALE DETAILS (line items)
+// salesdetail has no price column: a line's unit price is always the
+// product's latest active pricehist row with effdate on or before the
+// sale's salesdate. Line total = quantity x unit price.
+// =====================================================================
+
+// Quantity is a whole number of at least 1 (column is DECIMAL(10,2)).
+const parseLineQuantity = value => {
+    if (typeof value !== "number" && typeof value !== "string") return null;
+    const textValue = String(value).trim();
+    if (!/^\d+$/.test(textValue)) return null;
+    const quantity = Number(textValue);
+    return Number.isSafeInteger(quantity) && quantity >= 1 && quantity <= 99999999 ? quantity : null;
+};
+
+// Returns Map(prodcode -> unitprice) using each product's latest active
+// price whose effective date is on or before salesdate.
+async function unitPricesAsOf(prodcodes, salesdate) {
+    const prices = new Map();
+    if (!prodcodes.length) return prices;
+    const batchSize = 1000; // Supabase returns at most 1000 rows per request
+    for (let from = 0; ; from += batchSize) {
+        const { data, error } = await admin.from("pricehist")
+            .select("prodcode, effdate, unitprice")
+            .in("prodcode", prodcodes)
+            .eq("is_deleted", false)
+            .lte("effdate", salesdate)
+            .order("effdate", { ascending: false })
+            .order("prodcode")
+            .range(from, from + batchSize - 1);
+        if (error) throw error;
+        for (const row of data || []) {
+            if (!prices.has(row.prodcode)) prices.set(row.prodcode, Number(row.unitprice));
+        }
+        if (!data || data.length < batchSize) break;
+    }
+    return prices;
+}
+
+// Loads the sale header. Responds with 404 and returns null if it doesn't exist.
+async function loadSaleForDetails(transno, res) {
+    const { data, error } = await admin.from("sales")
+        .select("transno, salesdate, custno, is_deleted")
+        .eq("transno", transno)
+        .maybeSingle();
+    if (error) throw error;
+    if (!data) {
+        res.status(404).json({ error: "Sale not found." });
+        return null;
+    }
+    return data;
+}
+
+// Line-item changes are only allowed on active sales.
+async function loadActiveSaleForDetails(transno, res) {
+    const sale = await loadSaleForDetails(transno, res);
+    if (!sale) return null;
+    if (sale.is_deleted) {
+        res.status(409).json({ error: "This sale is inactive. Restore it before changing its line items." });
+        return null;
+    }
+    return sale;
+}
+
+const roundMoney = amount => Math.round(amount * 100) / 100;
+
+// Fetches every row of a Supabase query, 1000 rows at a time (the API limit).
+// makeQuery must return a fresh, ordered query each call.
+async function fetchAllRows(makeQuery) {
+    const batchSize = 1000;
+    const rows = [];
+    for (let from = 0; ; from += batchSize) {
+        const { data, error } = await makeQuery().range(from, from + batchSize - 1);
+        if (error) throw error;
+        rows.push(...(data || []));
+        if (!data || data.length < batchSize) return rows;
+    }
+}
+
+// Returns the active line items of the given sales (each needs transno and
+// salesdate), each with unitprice and amount = quantity x unit price. The
+// unit price is the product's latest active price on or before that sale's
+// own date; lines with no such price get unitprice null and amount 0.
+async function pricedSaleLines(sales) {
+    if (!sales.length) return [];
+    const salesDates = new Map(sales.map(sale => [sale.transno, sale.salesdate]));
+
+    // Query in chunks so the transno list never makes the request URL too long
+    const transnos = [...salesDates.keys()];
+    const lines = [];
+    for (let i = 0; i < transnos.length; i += 200) {
+        const chunk = transnos.slice(i, i + 200);
+        lines.push(...await fetchAllRows(() => admin.from("salesdetail")
+            .select("transno, prodcode, quantity")
+            .in("transno", chunk)
+            .eq("is_deleted", false)
+            .order("transno").order("prodcode")));
+    }
+    if (!lines.length) return [];
+
+    // Price history per product, newest first
+    const prodcodes = [...new Set(lines.map(line => line.prodcode))];
+    const pricesByProduct = new Map();
+    for (let i = 0; i < prodcodes.length; i += 200) {
+        const chunk = prodcodes.slice(i, i + 200);
+        const prices = await fetchAllRows(() => admin.from("pricehist")
+            .select("prodcode, effdate, unitprice")
+            .in("prodcode", chunk)
+            .eq("is_deleted", false)
+            .order("effdate", { ascending: false })
+            .order("prodcode"));
+        for (const row of prices) {
+            if (!pricesByProduct.has(row.prodcode)) pricesByProduct.set(row.prodcode, []);
+            pricesByProduct.get(row.prodcode).push(row);
+        }
+    }
+
+    return lines.map(line => {
+        const salesdate = salesDates.get(line.transno);
+        const price = (pricesByProduct.get(line.prodcode) || []).find(row => row.effdate <= salesdate);
+        const quantity = Number(line.quantity);
+        const unitprice = price ? Number(price.unitprice) : null;
+        return { ...line, quantity, unitprice, amount: unitprice === null ? 0 : quantity * unitprice };
+    });
+}
+
+// Returns Map(transno -> sale total): the sum of the sale's active line totals.
+async function salesTotals(sales) {
+    const totals = new Map();
+    for (const line of await pricedSaleLines(sales)) {
+        totals.set(line.transno, (totals.get(line.transno) || 0) + line.amount);
+    }
+    for (const [transno, total] of totals) totals.set(transno, roundMoney(total));
+    return totals;
+}
+
+// Returns Map(transno -> sum of active payments) for the given transaction numbers.
+async function paymentsPaid(transnos) {
+    const paid = new Map();
+    for (let i = 0; i < transnos.length; i += 200) {
+        const chunk = transnos.slice(i, i + 200);
+        const rows = await fetchAllRows(() => admin.from("payment")
+            .select("transno, orno, amount")
+            .in("transno", chunk)
+            .eq("is_deleted", false)
+            .order("transno").order("orno"));
+        for (const row of rows) paid.set(row.transno, (paid.get(row.transno) || 0) + Number(row.amount));
+    }
+    return paid;
+}
+
+// Payment terms: "45D" = due 45 days after the sale date; COD / Prepaid = due
+// on the sale date. Any other term has no due date, so it is never overdue.
+function paytermDays(payterm) {
+    const term = String(payterm || "").trim().toUpperCase();
+    const match = term.match(/^(\d{1,4})\s*D(AYS?)?$/);
+    if (match) return Number(match[1]);
+    if (["COD", "PREPAID", "CASH"].includes(term)) return 0;
+    return null;
+}
+
+// Whole days from date a to date b (both YYYY-MM-DD).
+const daysBetween = (a, b) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86400000);
+const addDays = (date, days) => new Date(Date.parse(date + "T00:00:00Z") + days * 86400000).toISOString().slice(0, 10);
+
+const PAYMENT_STATUSES = ["unpaid", "partial", "overdue", "paid", "overpaid"];
+
+// Balance = sale Total - sum of active payments. Status, in order of precedence:
+//   overpaid  balance < 0 (credit on account)
+//   paid      balance = 0
+//   overdue   balance > 0 and the due date has passed
+//   partial   balance > 0 and something has been paid
+//   unpaid    balance > 0 and nothing has been paid
+function describePayment({ total, paid, balance, dueDate, today }) {
+    if (balance < 0) return { payment_status: "overpaid", payment_note: "Credit on account" };
+    if (balance === 0) return { payment_status: "paid", payment_note: "" };
+    if (dueDate && today > dueDate) {
+        const days = daysBetween(dueDate, today);
+        // Long-overdue sales show the due date instead of a large day count
+        return {
+            payment_status: "overdue",
+            payment_note: days > 90 ? `Overdue since ${dueDate}` : `${days} day${days === 1 ? "" : "s"} overdue`
+        };
+    }
+    if (paid > 0) {
+        const percent = total > 0 ? Math.floor((paid / total) * 100) : 0;
+        return { payment_status: "partial", payment_note: `${percent}% paid` };
+    }
+    if (!dueDate) return { payment_status: "unpaid", payment_note: "" };
+    const days = daysBetween(today, dueDate);
+    return {
+        payment_status: "unpaid",
+        payment_note: days === 0 ? "Due today" : `Due in ${days} day${days === 1 ? "" : "s"}`
+    };
+}
+
+// Returns Map(transno -> { total, paid, balance, due_date, payment_status, payment_note })
+// for the given sales (each needs transno, salesdate and custno).
+async function saleBalances(sales) {
+    const transnos = sales.map(sale => sale.transno);
+    const custnos = [...new Set(sales.map(sale => sale.custno).filter(Boolean))];
+    const [totals, paid, customers] = await Promise.all([
+        salesTotals(sales),
+        paymentsPaid(transnos),
+        custnos.length
+            ? fetchAllRows(() => admin.from("customer").select("custno, payterm").in("custno", custnos).order("custno"))
+            : Promise.resolve([])
+    ]);
+    const termDays = new Map(customers.map(customer => [customer.custno, paytermDays(customer.payterm)]));
+    const today = manilaToday();
+    return new Map(sales.map(sale => {
+        const total = totals.get(sale.transno) || 0;
+        const paidAmount = roundMoney(paid.get(sale.transno) || 0);
+        const balance = roundMoney(total - paidAmount);
+        const days = termDays.get(sale.custno);
+        const dueDate = days == null || !sale.salesdate ? null : addDays(sale.salesdate, days);
+        return [sale.transno, {
+            total,
+            paid: paidAmount,
+            balance,
+            due_date: dueDate,
+            ...describePayment({ total, paid: paidAmount, balance, dueDate, today })
+        }];
+    }));
+}
+
+app.get("/api/sales/:transno/details", requireAuth, requirePasswordSet, requireRight(4, "sales_detail_view"), async (req, res) => {
+    const status = String(req.query.status || "active");
+    if (!["active", "inactive", "all"].includes(status)) {
+        return res.status(400).json({ error: "Status must be active, inactive, or all." });
+    }
+    try {
+        const sale = await loadSaleForDetails(req.params.transno, res);
+        if (!sale) return;
+
+        const [lines, customer] = await Promise.all([
+            admin.from("salesdetail")
+                .select("transno, prodcode, quantity, is_deleted, stamp")
+                .eq("transno", sale.transno)
+                .order("prodcode"),
+            admin.from("customer").select("custname").eq("custno", sale.custno).maybeSingle()
+        ]);
+        if (lines.error || customer.error) throw lines.error || customer.error;
+
+        const allLines = lines.data || [];
+        const prodcodes = [...new Set(allLines.map(line => line.prodcode))];
+        const [products, prices] = await Promise.all([
+            prodcodes.length
+                ? admin.from("product").select("prodcode, description, unit").in("prodcode", prodcodes)
+                : Promise.resolve({ data: [], error: null }),
+            unitPricesAsOf(prodcodes, sale.salesdate)
+        ]);
+        if (products.error) throw products.error;
+        const productsByCode = new Map((products.data || []).map(product => [product.prodcode, product]));
+
+        const enriched = allLines.map(line => {
+            const product = productsByCode.get(line.prodcode);
+            const unitprice = prices.has(line.prodcode) ? prices.get(line.prodcode) : null;
+            const quantity = Number(line.quantity);
+            return {
+                ...line,
+                quantity,
+                description: product ? product.description : "",
+                unit: product ? product.unit : "",
+                unitprice,
+                line_total: unitprice === null ? null : roundMoney(quantity * unitprice)
+            };
+        });
+        const activeLines = enriched.filter(line => !line.is_deleted);
+        const rows = status === "all" ? enriched
+            : enriched.filter(line => line.is_deleted === (status === "inactive"));
+
+        res.json({
+            sale: {
+                transno: sale.transno,
+                salesdate: sale.salesdate,
+                custno: sale.custno,
+                customer_name: customer.data ? customer.data.custname : "",
+                is_deleted: sale.is_deleted
+            },
+            rows,
+            counts: {
+                active: activeLines.length,
+                inactive: enriched.length - activeLines.length,
+                all: enriched.length
+            },
+            total: roundMoney(activeLines.reduce((sum, line) => sum + (line.line_total || 0), 0))
+        });
+    } catch (error) {
+        console.error("Sale details error:", error);
+        res.status(500).json({ error: "Unable to load sale details." });
+    }
+});
+
+// Payment Details: a sale's payments (status filter) with Total, Paid and
+// Balance. Inactive payments are listed under Inactive/All but never counted.
+app.get("/api/sales/:transno/payments", requireAuth, requirePasswordSet, requireModule(4), async (req, res) => {
+    const status = String(req.query.status || "active");
+    if (!["active", "inactive", "all"].includes(status)) {
+        return res.status(400).json({ error: "Status must be active, inactive, or all." });
+    }
+    try {
+        const sale = await loadSaleForDetails(req.params.transno, res);
+        if (!sale) return;
+        const [payments, customer, balances, nextOrno] = await Promise.all([
+            fetchAllRows(() => admin.from("payment")
+                .select("orno, paydate, amount, is_deleted, stamp")
+                .eq("transno", sale.transno)
+                .order("paydate", { ascending: false })
+                .order("orno", { ascending: false })),
+            admin.from("customer").select("custname").eq("custno", sale.custno).maybeSingle(),
+            saleBalances([sale]),
+            nextOrNumber()
+        ]);
+        if (customer.error) throw customer.error;
+
+        const all = payments.map(payment => ({ ...payment, amount: Number(payment.amount) }));
+        const active = all.filter(payment => !payment.is_deleted);
+        res.json({
+            sale: {
+                transno: sale.transno,
+                salesdate: sale.salesdate,
+                custno: sale.custno,
+                customer_name: customer.data ? customer.data.custname : "",
+                is_deleted: sale.is_deleted
+            },
+            rows: status === "all" ? all : all.filter(payment => payment.is_deleted === (status === "inactive")),
+            counts: { active: active.length, inactive: all.length - active.length, all: all.length },
+            ...balances.get(sale.transno),
+            next_orno: nextOrno
+        });
+    } catch (error) {
+        console.error("Sale payments error:", error);
+        res.status(500).json({ error: "Unable to load payments." });
+    }
+});
+
+// Suggests the next OR number (OR + 6 digits) after the highest one in use.
+async function nextOrNumber() {
+    const { data, error } = await admin.from("payment")
+        .select("orno")
+        .like("orno", "OR%")
+        .order("orno", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+    if (error) throw error;
+    const current = data ? String(data.orno).match(/^OR(\d{6})$/i) : null;
+    const next = current ? Number(current[1]) + 1 : 1;
+    return next > 999999 ? "" : `OR${String(next).padStart(6, "0")}`;
+}
+
+// Record a payment against an active sale. Needs "sales_edit" (there are no
+// separate payment rights). The amount must be more than 0 and no more than
+// the remaining balance, so a fully paid sale cannot take new payments.
+app.post("/api/sales/:transno/payments", requireAuth, requirePasswordSet, requireRight(4, "sales_edit"), async (req, res) => {
+    const orno = text(req.body.orno).toUpperCase();
+    const paydate = text(req.body.paydate);
+    const amount = parseUnitPrice(req.body.amount);
+    if (!orno || !paydate || req.body.amount == null || String(req.body.amount).trim() === "") {
+        return res.status(400).json({ error: "OR number, payment date, and amount are required." });
+    }
+    if (!/^OR\d{6}$/.test(orno)) {
+        return res.status(400).json({ error: "OR number must be OR followed by 6 digits (e.g. OR000166)." });
+    }
+    if (!isValidEffectiveDate(paydate)) return res.status(400).json({ error: "Enter a valid payment date." });
+    if (paydate > manilaToday()) return res.status(400).json({ error: "The payment date cannot be in the future." });
+    if (amount === null) {
+        return res.status(400).json({ error: "Amount must be greater than 0 with up to two decimal places." });
+    }
+
+    try {
+        const sale = await loadSaleForDetails(req.params.transno, res);
+        if (!sale) return;
+        if (sale.is_deleted) {
+            return res.status(409).json({ error: "This sale is inactive. Restore it before recording payments." });
+        }
+        const { balance } = (await saleBalances([sale])).get(sale.transno);
+        if (balance <= 0) return res.status(409).json({ error: "This sale is already fully paid." });
+        if (amount > balance) {
+            return res.status(400).json({
+                error: `Amount cannot exceed the remaining balance of $${balance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.`
+            });
+        }
+
+        const { error } = await admin.from("payment")
+            .insert({ orno, paydate, amount, transno: sale.transno, is_deleted: false });
+        if (error) {
+            if (error.code === "23505") return res.status(409).json({ error: "That OR number is already in use." });
+            throw error;
+        }
+        const updated = (await saleBalances([sale])).get(sale.transno);
+        res.status(201).json({ message: "Payment recorded.", ...updated });
+    } catch (error) {
+        console.error("Record payment error:", error);
+        res.status(500).json({ error: "Unable to record payment." });
+    }
+});
+
+// Active products with their unit price as of this sale's date, for the
+// Add Line Item dropdown and price hint.
+app.get("/api/sales/:transno/details/products", requireAuth, requirePasswordSet, requireRight(4, "sales_detail_add"), async (req, res) => {
+    try {
+        const sale = await loadSaleForDetails(req.params.transno, res);
+        if (!sale) return;
+        const { data, error } = await admin.from("product")
+            .select("prodcode, description, unit")
+            .eq("is_deleted", false)
+            .order("prodcode");
+        if (error) throw error;
+        const products = data || [];
+        const prices = await unitPricesAsOf(products.map(product => product.prodcode), sale.salesdate);
+        res.json({
+            salesdate: sale.salesdate,
+            products: products.map(product => ({
+                ...product,
+                unitprice: prices.has(product.prodcode) ? prices.get(product.prodcode) : null
+            }))
+        });
+    } catch (error) {
+        console.error("Sale detail products error:", error);
+        res.status(500).json({ error: "Unable to load products." });
+    }
+});
+
+app.post("/api/sales/:transno/details", requireAuth, requirePasswordSet, requireRight(4, "sales_detail_add"), async (req, res) => {
+    const prodcode = text(req.body.prodcode).toUpperCase();
+    const quantity = parseLineQuantity(req.body.quantity);
+    if (!prodcode) return res.status(400).json({ error: "Select a product." });
+    if (quantity === null) return res.status(400).json({ error: "Quantity must be a whole number of at least 1." });
+
+    try {
+        const sale = await loadActiveSaleForDetails(req.params.transno, res);
+        if (!sale) return;
+
+        const [product, existing, prices] = await Promise.all([
+            admin.from("product").select("prodcode")
+                .eq("prodcode", prodcode).eq("is_deleted", false).maybeSingle(),
+            admin.from("salesdetail").select("is_deleted")
+                .eq("transno", sale.transno).eq("prodcode", prodcode).maybeSingle(),
+            unitPricesAsOf([prodcode], sale.salesdate)
+        ]);
+        if (product.error || existing.error) throw product.error || existing.error;
+        if (!product.data) return res.status(400).json({ error: "Select an active product." });
+        if (!prices.has(prodcode)) {
+            return res.status(400).json({ error: `This product has no price on or before the sale date (${sale.salesdate}).` });
+        }
+        if (existing.data && !existing.data.is_deleted) {
+            return res.status(409).json({ error: "This product is already on this sale. Edit the existing line." });
+        }
+
+        // (transno, prodcode) is the primary key, so a previously deleted line
+        // for the same product is reactivated with the new quantity.
+        const { error } = existing.data
+            ? await admin.from("salesdetail").update({ quantity, is_deleted: false })
+                .eq("transno", sale.transno).eq("prodcode", prodcode).eq("is_deleted", true)
+            : await admin.from("salesdetail").insert({ transno: sale.transno, prodcode, quantity, is_deleted: false });
+        if (error) {
+            if (error.code === "23505") {
+                return res.status(409).json({ error: "This product is already on this sale. Edit the existing line." });
+            }
+            throw error;
+        }
+        res.status(201).json({ message: "Line item added." });
+    } catch (error) {
+        console.error("Add sale detail error:", error);
+        res.status(500).json({ error: "Unable to add line item." });
+    }
+});
+
+// Only the quantity can change. To use a different product, delete the line and add a new one.
+app.put("/api/sales/:transno/details/:prodcode", requireAuth, requirePasswordSet, requireRight(4, "sales_detail_edit"), async (req, res) => {
+    const quantity = parseLineQuantity(req.body.quantity);
+    if (quantity === null) return res.status(400).json({ error: "Quantity must be a whole number of at least 1." });
+    try {
+        const sale = await loadActiveSaleForDetails(req.params.transno, res);
+        if (!sale) return;
+        const { data, error } = await admin.from("salesdetail")
+            .update({ quantity })
+            .eq("transno", sale.transno)
+            .eq("prodcode", req.params.prodcode)
+            .eq("is_deleted", false)
+            .select("prodcode")
+            .maybeSingle();
+        if (error) throw error;
+        if (!data) return res.status(404).json({ error: "Active line item not found." });
+        res.json({ message: "Line item updated." });
+    } catch (error) {
+        console.error("Edit sale detail error:", error);
+        res.status(500).json({ error: "Unable to update line item." });
+    }
+});
+
+app.delete("/api/sales/:transno/details/:prodcode", requireAuth, requirePasswordSet, requireRight(4, "sales_detail_delete"), async (req, res) => {
+    try {
+        const sale = await loadActiveSaleForDetails(req.params.transno, res);
+        if (!sale) return;
+        const { data, error } = await admin.from("salesdetail")
+            .update({ is_deleted: true })
+            .eq("transno", sale.transno)
+            .eq("prodcode", req.params.prodcode)
+            .eq("is_deleted", false)
+            .select("prodcode")
+            .maybeSingle();
+        if (error) throw error;
+        if (!data) return res.status(404).json({ error: "Active line item not found." });
+        res.json({ message: "Line item marked inactive." });
+    } catch (error) {
+        console.error("Delete sale detail error:", error);
+        res.status(500).json({ error: "Unable to deactivate line item." });
+    }
+});
+
+app.post("/api/sales/:transno/details/:prodcode/restore", requireAuth, requirePasswordSet, requireAdmin, requireModule(4), async (req, res) => {
+    try {
+        const sale = await loadActiveSaleForDetails(req.params.transno, res);
+        if (!sale) return;
+        const { data, error } = await admin.from("salesdetail")
+            .update({ is_deleted: false })
+            .eq("transno", sale.transno)
+            .eq("prodcode", req.params.prodcode)
+            .eq("is_deleted", true)
+            .select("prodcode")
+            .maybeSingle();
+        if (error) throw error;
+        if (!data) return res.status(404).json({ error: "Inactive line item not found." });
+        res.json({ message: "Line item restored." });
+    } catch (error) {
+        console.error("Restore sale detail error:", error);
+        res.status(500).json({ error: "Unable to restore line item." });
+    }
+});
+
+// =====================================================================
+// REPORTS (module 5)
+// Each report has its own right in rights_catalogue. Admins and
+// superadmins with access to the Reports module can open every report.
+// Inactive (soft-deleted) records are never included.
+// =====================================================================
+
+function requireReport(rightName) {
+    const checkRight = requireRight(5, rightName);
+    return (req, res, next) => {
+        if (["admin", "superadmin"].includes(req.profile.role)) return requireModule(5)(req, res, next);
+        return checkRight(req, res, next);
+    };
+}
+
+const REPORT_EMPLOYEE_COLUMNS = "empno, lastname, firstname, gender, birthdate, hiredate, sepdate";
+
+// Product Master List: active products with their current price, i.e. the
+// latest active price whose effective date is on or before today.
+app.get("/api/reports/product-master-list", requireAuth, requirePasswordSet, requireReport("reports_product_master_list"), async (req, res) => {
+    try {
+        const { data, error } = await admin.from("product")
+            .select("prodcode, description, unit")
+            .eq("is_deleted", false)
+            .order("prodcode");
+        if (error) throw error;
+        const products = data || [];
+        const prices = await unitPricesAsOf(products.map(product => product.prodcode), manilaToday());
+        res.json({
+            rows: products.map(product => ({
+                ...product,
+                current_price: prices.has(product.prodcode) ? prices.get(product.prodcode) : null
+            }))
+        });
+    } catch (error) {
+        console.error("Product master list report error:", error);
+        res.status(500).json({ error: "Unable to load the product master list." });
+    }
+});
+
+// Active Employees: employees with no separation date.
+app.get("/api/reports/active-employees", requireAuth, requirePasswordSet, requireReport("reports_active_employees"), async (req, res) => {
+    const { data, error } = await admin.from("employee")
+        .select(REPORT_EMPLOYEE_COLUMNS)
+        .eq("is_deleted", false)
+        .is("sepdate", null)
+        .order("lastname").order("firstname").order("empno");
+    if (error) {
+        console.error("Active employees report error:", error);
+        return res.status(500).json({ error: "Unable to load active employees." });
+    }
+    res.json({ rows: data || [] });
+});
+
+// All Employees: every employee, including separated ones. Status is
+// "separated" once the separation date has arrived, otherwise "active".
+app.get("/api/reports/all-employees", requireAuth, requirePasswordSet, requireReport("reports_all_employees"), async (req, res) => {
+    const { data, error } = await admin.from("employee")
+        .select(REPORT_EMPLOYEE_COLUMNS)
+        .eq("is_deleted", false)
+        .order("lastname").order("firstname").order("empno");
+    if (error) {
+        console.error("All employees report error:", error);
+        return res.status(500).json({ error: "Unable to load employees." });
+    }
+    const today = manilaToday();
+    res.json({
+        rows: (data || []).map(employee => ({
+            ...employee,
+            status: employee.sepdate && employee.sepdate <= today ? "separated" : "active"
+        }))
+    });
+});
+
+// Employee list for the Employee Job History dropdown.
+app.get("/api/reports/employee-jobhistory/employees", requireAuth, requirePasswordSet, requireReport("reports_employee_jobhist"), async (req, res) => {
+    const { data, error } = await admin.from("employee")
+        .select("empno, lastname, firstname")
+        .eq("is_deleted", false)
+        .order("lastname").order("firstname").order("empno");
+    if (error) {
+        console.error("Job history report employees error:", error);
+        return res.status(500).json({ error: "Unable to load employees." });
+    }
+    res.json({ employees: data || [] });
+});
+
+// Employee Job History: the selected employee's active entries, newest first.
+app.get("/api/reports/employee-jobhistory/:empno", requireAuth, requirePasswordSet, requireReport("reports_employee_jobhist"), async (req, res) => {
+    try {
+        const { data: employee, error: employeeError } = await admin.from("employee")
+            .select("empno, lastname, firstname")
+            .eq("empno", req.params.empno)
+            .eq("is_deleted", false)
+            .maybeSingle();
+        if (employeeError) throw employeeError;
+        if (!employee) return res.status(404).json({ error: "Employee not found." });
+
+        const { data: history, error } = await admin.from("jobhistory")
+            .select("effdate, jobcode, deptcode, salary")
+            .eq("empno", employee.empno)
+            .eq("is_deleted", false)
+            .order("effdate", { ascending: false });
+        if (error) throw error;
+        const rows = history || [];
+
+        const jobcodes = [...new Set(rows.map(row => row.jobcode).filter(Boolean))];
+        const deptcodes = [...new Set(rows.map(row => row.deptcode).filter(Boolean))];
+        const [jobs, departments] = await Promise.all([
+            jobcodes.length
+                ? admin.from("job").select("jobcode, jobdesc").in("jobcode", jobcodes)
+                : Promise.resolve({ data: [], error: null }),
+            deptcodes.length
+                ? admin.from("department").select("deptcode, deptname").in("deptcode", deptcodes)
+                : Promise.resolve({ data: [], error: null })
+        ]);
+        if (jobs.error || departments.error) throw jobs.error || departments.error;
+        const jobNames = new Map((jobs.data || []).map(job => [job.jobcode, job.jobdesc]));
+        const deptNames = new Map((departments.data || []).map(dept => [dept.deptcode, dept.deptname]));
+
+        res.json({
+            employee,
+            rows: rows.map(row => ({
+                ...row,
+                salary: row.salary == null ? null : Number(row.salary),
+                jobdesc: jobNames.get(row.jobcode) || "",
+                deptname: deptNames.get(row.deptcode) || ""
+            }))
+        });
+    } catch (error) {
+        console.error("Employee job history report error:", error);
+        res.status(500).json({ error: "Unable to load job history." });
+    }
+});
+
+// ----- Sales-based reports (Top Customers, Top Products, Top Sales) -----
+// Filters: from / to (YYYY-MM-DD, either may be empty) limit by sales date;
+// top (1-100, default 10) limits the number of rows. Only active sales and
+// active line items count. Rows with a zero amount are left out.
+
+const REPORT_MAX_TOP = 100;
+
+// Returns { from, to, top } or { error } for a 400 response.
+function parseReportFilters(query) {
+    const from = String(query.from || "").trim();
+    const to = String(query.to || "").trim();
+    const topText = String(query.top ?? "").trim() || "10";
+    if (from && !isValidEffectiveDate(from)) return { error: "Enter a valid From date." };
+    if (to && !isValidEffectiveDate(to)) return { error: "Enter a valid To date." };
+    if (from && to && from > to) return { error: "The From date must be on or before the To date." };
+    if (!/^\d+$/.test(topText) || Number(topText) < 1 || Number(topText) > REPORT_MAX_TOP) {
+        return { error: `Top N must be a whole number from 1 to ${REPORT_MAX_TOP}.` };
+    }
+    return { from, to, top: Number(topText) };
+}
+
+// Active sales whose sales date is within the optional range.
+function loadReportSales({ from, to }) {
+    return fetchAllRows(() => {
+        let query = admin.from("sales")
+            .select("transno, salesdate, custno, empno")
+            .eq("is_deleted", false);
+        if (from) query = query.gte("salesdate", from);
+        if (to) query = query.lte("salesdate", to);
+        return query.order("transno");
+    });
+}
+
+// Wraps a sales report handler with filter validation and error handling.
+function salesReport(name, build) {
+    return async (req, res) => {
+        const filters = parseReportFilters(req.query);
+        if (filters.error) return res.status(400).json({ error: filters.error });
+        try {
+            const rows = await build(filters);
+            res.json({ rows, filters });
+        } catch (error) {
+            console.error(`${name} report error:`, error);
+            res.status(500).json({ error: `Unable to load ${name.toLowerCase()}.` });
+        }
+    };
+}
+
+// Looks up display names: Map(code -> name) for customers / employees.
+async function customerNameMap(custnos) {
+    if (!custnos.length) return new Map();
+    const rows = await fetchAllRows(() => admin.from("customer")
+        .select("custno, custname").in("custno", custnos).order("custno"));
+    return new Map(rows.map(row => [row.custno, row.custname]));
+}
+
+async function employeeNameMap(empnos) {
+    if (!empnos.length) return new Map();
+    const rows = await fetchAllRows(() => admin.from("employee")
+        .select("empno, firstname, lastname").in("empno", empnos).order("empno"));
+    return new Map(rows.map(row => [row.empno, `${row.firstname || ""} ${row.lastname || ""}`.trim()]));
+}
+
+const addRanks = rows => rows.map((row, index) => ({ rank: index + 1, ...row }));
+
+// Top Customers: total sales per customer, highest first.
+app.get("/api/reports/top-customers", requireAuth, requirePasswordSet, requireReport("reports_top_customers"),
+    salesReport("Top customers", async filters => {
+        const sales = await loadReportSales(filters);
+        const totals = await salesTotals(sales);
+        const byCustomer = new Map();
+        for (const sale of sales) {
+            const total = totals.get(sale.transno) || 0;
+            byCustomer.set(sale.custno, (byCustomer.get(sale.custno) || 0) + total);
+        }
+        const ranked = [...byCustomer]
+            .map(([custno, total]) => ({ custno, total_sales: roundMoney(total) }))
+            .filter(row => row.total_sales > 0)
+            .sort((a, b) => b.total_sales - a.total_sales || a.custno.localeCompare(b.custno))
+            .slice(0, filters.top);
+        const names = await customerNameMap(ranked.map(row => row.custno));
+        return addRanks(ranked.map(row => ({ ...row, custname: names.get(row.custno) || "" })));
+    }));
+
+// Top Products: quantity sold and sales amount per product, highest amount first.
+app.get("/api/reports/top-products", requireAuth, requirePasswordSet, requireReport("reports_top_products"),
+    salesReport("Top products", async filters => {
+        const lines = await pricedSaleLines(await loadReportSales(filters));
+        const byProduct = new Map();
+        for (const line of lines) {
+            const entry = byProduct.get(line.prodcode) || { prodcode: line.prodcode, qty_sold: 0, sales_amount: 0 };
+            entry.qty_sold += line.quantity;
+            entry.sales_amount += line.amount;
+            byProduct.set(line.prodcode, entry);
+        }
+        const ranked = [...byProduct.values()]
+            .map(row => ({ ...row, sales_amount: roundMoney(row.sales_amount) }))
+            .filter(row => row.sales_amount > 0)
+            .sort((a, b) => b.sales_amount - a.sales_amount || a.prodcode.localeCompare(b.prodcode))
+            .slice(0, filters.top);
+        const products = ranked.length
+            ? await fetchAllRows(() => admin.from("product").select("prodcode, description")
+                .in("prodcode", ranked.map(row => row.prodcode)).order("prodcode"))
+            : [];
+        const descriptions = new Map(products.map(row => [row.prodcode, row.description]));
+        return addRanks(ranked.map(row => ({ ...row, description: descriptions.get(row.prodcode) || "" })));
+    }));
+
+// Top Sales: active sales ranked by sale total, highest first.
+app.get("/api/reports/top-sales", requireAuth, requirePasswordSet, requireReport("reports_top_sales"),
+    salesReport("Top sales", async filters => {
+        const sales = await loadReportSales(filters);
+        const totals = await salesTotals(sales);
+        const ranked = sales
+            .map(sale => ({ ...sale, total: totals.get(sale.transno) || 0 }))
+            .filter(sale => sale.total > 0)
+            .sort((a, b) => b.total - a.total || a.transno.localeCompare(b.transno))
+            .slice(0, filters.top);
+        const [customers, employees] = await Promise.all([
+            customerNameMap([...new Set(ranked.map(sale => sale.custno).filter(Boolean))]),
+            employeeNameMap([...new Set(ranked.map(sale => sale.empno).filter(Boolean))])
+        ]);
+        return addRanks(ranked.map(sale => ({
+            ...sale,
+            custname: customers.get(sale.custno) || "",
+            employee_name: employees.get(sale.empno) || ""
+        })));
+    }));
+
 // Add a new customer. Validates that all fields are filled and that the customer number is unique. Only users with the "customer_add" right can add customers.
 app.post("/api/customer", requireAuth, requirePasswordSet, requireRight(1, "customer_add"), async (req, res) => {
     const row = {
@@ -1501,7 +2528,7 @@ app.delete("/api/customer/:custno", requireAuth, requirePasswordSet, requireRigh
     res.json({ message: "Customer marked inactive." });
 });
 
-app.post("/api/customer/:custno/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+app.post("/api/customer/:custno/restore", requireAuth, requirePasswordSet, requireAdmin, requireModule(1), async (req, res) => {
     const { data, error } = await admin.from("customer")
         .update({ is_deleted: false })
         .eq("custno", req.params.custno)
@@ -1559,7 +2586,7 @@ app.get("/api/employee", requireAuth, requirePasswordSet, requireModule(3), asyn
 
     const from = (page - 1) * pageSize;
     const [rowsResult, activeCount, inactiveCount, allCount] = await Promise.all([
-        rowsQuery.order("lastname").order("firstname").order("empno").range(from, from + pageSize - 1),
+        rowsQuery.order("empno", { ascending: true }).range(from, from + pageSize - 1),
         countQuery(false),
         isAdmin ? countQuery(true) : Promise.resolve({ count: 0, error: null }),
         countQuery(null)
@@ -1692,7 +2719,7 @@ app.delete("/api/employee/:empno", requireAuth, requirePasswordSet, requireRight
     res.json({ message: "Employee marked inactive." });
 });
 
-app.post("/api/employee/:empno/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+app.post("/api/employee/:empno/restore", requireAuth, requirePasswordSet, requireAdmin, requireModule(3), async (req, res) => {
     const empno = req.params.empno;
     if (!/^[0-9]{1,5}$/.test(empno)) {
         return res.status(400).json({ error: "Employee number must contain 1-5 digits." });
@@ -1890,7 +2917,7 @@ app.delete("/api/employee/:empno/jobhistory/:effdate", requireAuth, requirePassw
     res.json({ message: "Job history marked inactive." });
 });
 
-app.post("/api/employee/:empno/jobhistory/:effdate/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+app.post("/api/employee/:empno/jobhistory/:effdate/restore", requireAuth, requirePasswordSet, requireAdmin, requireModule(3), async (req, res) => {
     const empno = req.params.empno;
     const effdate = req.params.effdate;
     if (!/^[0-9]{1,5}$/.test(empno)) {
@@ -2034,7 +3061,7 @@ app.delete("/api/job/:jobcode", requireAuth, requirePasswordSet, requireRight(3,
     res.json({ message: "Job marked inactive." });
 });
 
-app.post("/api/job/:jobcode/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+app.post("/api/job/:jobcode/restore", requireAuth, requirePasswordSet, requireAdmin, requireModule(3), async (req, res) => {
     const { data, error } = await admin.from("job")
         .update({ is_deleted: false })
         .eq("jobcode", req.params.jobcode)
@@ -2169,7 +3196,7 @@ app.delete("/api/department/:deptcode", requireAuth, requirePasswordSet, require
     res.json({ message: "Department marked inactive." });
 });
 
-app.post("/api/department/:deptcode/restore", requireAuth, requirePasswordSet, requireAdmin, async (req, res) => {
+app.post("/api/department/:deptcode/restore", requireAuth, requirePasswordSet, requireAdmin, requireModule(3), async (req, res) => {
     const { data, error } = await admin.from("department")
         .update({ is_deleted: false })
         .eq("deptcode", req.params.deptcode)
@@ -2182,6 +3209,145 @@ app.post("/api/department/:deptcode/restore", requireAuth, requirePasswordSet, r
     }
     if (!data) return res.status(404).json({ error: "Inactive department not found." });
     res.json({ message: "Department restored." });
+});
+
+// =====================================================================
+// DASHBOARD
+// Summary numbers for the home page. Each block is only computed (and
+// sent) for modules the user can open.
+// =====================================================================
+// Active employees per department, using each employee's latest job history
+// row that has taken effect (effdate on or before today).
+async function employeesByDepartment(today) {
+    const employees = await fetchAllRows(() => admin.from("employee").select("empno")
+        .eq("is_deleted", false).or(`sepdate.is.null,sepdate.gt.${today}`).order("empno"));
+    const empnos = employees.map(employee => employee.empno);
+    const latest = new Map();
+    for (let i = 0; i < empnos.length; i += 200) {
+        const rows = await fetchAllRows(() => admin.from("jobhistory").select("empno, effdate, deptcode")
+            .in("empno", empnos.slice(i, i + 200)).eq("is_deleted", false).lte("effdate", today)
+            .order("empno").order("effdate", { ascending: false }));
+        rows.forEach(row => { if (!latest.has(row.empno)) latest.set(row.empno, row.deptcode); });
+    }
+    const counts = new Map();
+    empnos.forEach(empno => {
+        const dept = latest.get(empno) || "";
+        counts.set(dept, (counts.get(dept) || 0) + 1);
+    });
+    const deptcodes = [...counts.keys()].filter(Boolean);
+    const { data } = deptcodes.length
+        ? await admin.from("department").select("deptcode, deptname").in("deptcode", deptcodes)
+        : { data: [] };
+    const nameByCode = new Map((data || []).map(dept => [dept.deptcode, dept.deptname]));
+    return [...counts.entries()]
+        .map(([deptcode, count]) => ({
+            deptcode,
+            deptname: deptcode ? (nameByCode.get(deptcode) || deptcode) : "No department",
+            count
+        }))
+        .sort((a, b) => b.count - a.count || a.deptname.localeCompare(b.deptname));
+}
+
+async function countRows(makeQuery) {
+    const { count, error } = await makeQuery();
+    if (error) throw error;
+    return count || 0;
+}
+
+app.get("/api/dashboard/summary", requireAuth, requirePasswordSet, async (req, res) => {
+    const modules = allowedModules(req.user);
+    const today = manilaToday();
+    const head = { count: "exact", head: true };
+    const result = {};
+    try {
+        const jobs = [];
+        if (modules.includes(1)) {
+            jobs.push(Promise.all([
+                countRows(() => admin.from("customer").select("custno", head).eq("is_deleted", false)),
+                countRows(() => admin.from("customer").select("custno", head).eq("is_deleted", true))
+            ]).then(([active, inactive]) => { result.customers = { active, inactive }; }));
+        }
+        if (modules.includes(2)) {
+            jobs.push(Promise.all([
+                countRows(() => admin.from("product").select("prodcode", head).eq("is_deleted", false)),
+                countRows(() => admin.from("product").select("prodcode", head).eq("is_deleted", true))
+            ]).then(([active, inactive]) => { result.products = { active, inactive }; }));
+        }
+        if (modules.includes(3)) {
+            jobs.push(Promise.all([
+                countRows(() => admin.from("employee").select("empno", head)
+                    .eq("is_deleted", false).or(`sepdate.is.null,sepdate.gt.${today}`)),
+                countRows(() => admin.from("department").select("deptcode", head).eq("is_deleted", false))
+            ]).then(([employees, departments]) => { result.hr = { employees, departments }; }));
+            jobs.push(employeesByDepartment(today).then(rows => { result.hr_departments = rows; }));
+        }
+        if (modules.includes(4)) {
+            jobs.push((async () => {
+                const sales = await fetchAllRows(() => admin.from("sales")
+                    .select("transno, salesdate, custno").eq("is_deleted", false).order("transno"));
+                const [balances, lines] = await Promise.all([saleBalances(sales), pricedSaleLines(sales)]);
+                const monthStart = today.slice(0, 8) + "01";
+                const summary = { count: sales.length, revenue: 0, month_revenue: 0, month_count: 0,
+                    outstanding: 0, open: 0, overdue: 0 };
+                const byMonth = new Map();
+                const byStatus = Object.fromEntries(PAYMENT_STATUSES.map(status => [status, 0]));
+                sales.forEach(sale => {
+                    const info = balances.get(sale.transno);
+                    if (!info) return;
+                    summary.revenue += info.total;
+                    byStatus[info.payment_status] = (byStatus[info.payment_status] || 0) + 1;
+                    if (sale.salesdate) {
+                        const month = String(sale.salesdate).slice(0, 7);
+                        const entry = byMonth.get(month) || { month, revenue: 0, count: 0 };
+                        entry.revenue += info.total;
+                        entry.count += 1;
+                        byMonth.set(month, entry);
+                    }
+                    if (sale.salesdate && String(sale.salesdate).slice(0, 10) >= monthStart) {
+                        summary.month_revenue += info.total;
+                        summary.month_count += 1;
+                    }
+                    if (info.balance > 0) {
+                        summary.outstanding += info.balance;
+                        summary.open += 1;
+                    }
+                    if (info.payment_status === "overdue") summary.overdue += 1;
+                });
+                summary.revenue = roundMoney(summary.revenue);
+                summary.month_revenue = roundMoney(summary.month_revenue);
+                summary.outstanding = roundMoney(summary.outstanding);
+                summary.by_month = [...byMonth.values()]
+                    .sort((a, b) => a.month.localeCompare(b.month))
+                    .map(entry => ({ ...entry, revenue: roundMoney(entry.revenue) }));
+                summary.by_status = byStatus;
+
+                // Top 5 products by revenue across active sales
+                const byProduct = new Map();
+                lines.forEach(line => {
+                    const entry = byProduct.get(line.prodcode) || { prodcode: line.prodcode, revenue: 0, quantity: 0 };
+                    entry.revenue += line.amount;
+                    entry.quantity += line.quantity;
+                    byProduct.set(line.prodcode, entry);
+                });
+                const top = [...byProduct.values()].sort((a, b) => b.revenue - a.revenue).slice(0, 5);
+                const names = top.length
+                    ? (await admin.from("product").select("prodcode, description").in("prodcode", top.map(p => p.prodcode))).data || []
+                    : [];
+                const nameByCode = new Map(names.map(product => [product.prodcode, product.description]));
+                summary.top_products = top.map(product => ({
+                    ...product,
+                    description: nameByCode.get(product.prodcode) || product.prodcode,
+                    revenue: roundMoney(product.revenue)
+                }));
+                result.sales = summary;
+            })());
+        }
+        await Promise.all(jobs);
+        res.json(result);
+    } catch (error) {
+        console.error("Dashboard error:", error);
+        res.status(500).json({ error: "Unable to load the dashboard." });
+    }
 });
 
 // Export the app so other code (e.g. a serverless host or tests) can use it
