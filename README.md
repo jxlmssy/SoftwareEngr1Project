@@ -118,7 +118,7 @@ to check the database, and some of them soft-delete sample records:
 | `S4-DBA-06` | Final DB review notes |
 
 ### 4. Add your environment file
-Create a file named `.env` inside the `backend` folder:
+Copy `backend/.env.example` to `backend/.env` (for example `cp backend/.env.example backend/.env`), then fill in your values:
 ```
 SUPABASE_URL=your-supabase-project-url
 SUPABASE_PUBLISHABLE_KEY=your-publishable-key

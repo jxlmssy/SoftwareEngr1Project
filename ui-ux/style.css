@@ -240,6 +240,15 @@ body { font-family: 'Inter Variable', 'Inter', sans-serif; background-color: #0b
 .form-group input:read-only { background: #f3f4f6; color: #777b8d; }
 .form-group input:focus { border-color: #343bbd; box-shadow: 0 0 0 3px rgba(52, 59, 189, 0.09); }
 .form-group input.invalid { border-color: #d93045; }
+/* Demo accounts box on the sign-in screen */
+.demo-accounts { margin-top: 16px; padding: 10px; border: 1px dashed #c7cbe0; border-radius: 8px; background: #f7f8fc; display: grid; gap: 6px; }
+.demo-accounts-title { margin: 0 0 2px 2px; font-size: 12px; font-weight: 700; color: #34374a; }
+.demo-accounts-title span { font-weight: 500; color: #777b8d; }
+.demo-account { display: grid; grid-template-columns: 78px 1fr auto; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 1px solid #dfe1e9; border-radius: 6px; background: #fff; font: inherit; font-size: 12px; text-align: left; cursor: pointer; transition: border-color 0.15s, box-shadow 0.15s; }
+.demo-account:hover, .demo-account:focus-visible { border-color: #343bbd; box-shadow: 0 0 0 3px rgba(52, 59, 189, 0.09); outline: none; }
+.demo-role { font-weight: 700; color: #171da2; }
+.demo-cred { color: #25283a; font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.demo-cred:last-child { color: #777b8d; }
 .form-group input.valid { border-color: #27945b; }
 
 .password-wrapper { position: relative; width: 100%; }
