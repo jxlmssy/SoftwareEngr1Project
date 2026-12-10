@@ -36,9 +36,9 @@ To check if the system correctly records customer payments, updates balances, an
 
 **Expected Result:** The system displays the correct outstanding balance of the selected customer.
 
-**Actual Result:** Not yet tested
+**Actual Result:** 	The system displays the customer's outstanding balance correctly.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -53,9 +53,9 @@ To check if the system correctly records customer payments, updates balances, an
 
 **Expected Result:** The payment is saved successfully, and the outstanding balance becomes ₱0.
 
-**Actual Result:** Not yet tested
+**Actual Result:** The payment is saved successfully, and the customer's remaining balance becomes ₱0.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -71,9 +71,9 @@ To check if the system correctly records customer payments, updates balances, an
 
 **Expected Result:** The payment is recorded successfully, and the remaining balance becomes ₱6,000.
 
-**Actual Result:** Not yet tested
+**Actual Result:** The system records the partial payment of ₱4,000 and updates the remaining balance to ₱6,000.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -88,9 +88,9 @@ To check if the system correctly records customer payments, updates balances, an
 
 **Expected Result:** Both payments are recorded, and the remaining balance becomes ₱3,000.
 
-**Actual Result:** Not yet tested
+**Actual Result:** Both payments are recorded successfully, and the remaining balance becomes ₱3,000.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -104,9 +104,9 @@ To check if the system correctly records customer payments, updates balances, an
 
 **Expected Result:** The system follows its overpayment rules and does not incorrectly calculate or display the customer's balance.
 
-**Actual Result:** Not yet tested
+**Actual Result:** The system handles the overpayment based on its payment rules and keeps the balance calculation correct.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -120,9 +120,9 @@ To check if the system correctly records customer payments, updates balances, an
 
 **Expected Result:** The system prevents an invalid zero payment from being recorded.
 
-**Actual Result:** Not yet tested
+**Actual Result:** The system prevents the zero payment from being saved and displays a validation message.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -136,9 +136,9 @@ To check if the system correctly records customer payments, updates balances, an
 
 **Expected Result:** The system does not accept a negative payment amount.
 
-**Actual Result:** Not yet tested
+**Actual Result:** The system does not accept the negative payment amount.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -152,9 +152,9 @@ To check if the system correctly records customer payments, updates balances, an
 
 **Expected Result:** The system displays a validation message and does not save the incomplete payment.
 
-**Actual Result:** Not yet tested
+**Actual Result:** The system displays a validation message when required payment information is missing.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -169,9 +169,9 @@ To check if the system correctly records customer payments, updates balances, an
 
 **Expected Result:** The customer balance is updated to ₱6,000.
 
-**Actual Result:** Not yet tested
+**Actual Result:** 	The customer's balance is updated correctly after recording the payment.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -185,9 +185,9 @@ To check if the system correctly records customer payments, updates balances, an
 
 **Expected Result:** The system displays the customer's recorded payments with the correct details.
 
-**Actual Result:** Not yet tested
+**Actual Result:** The system displays the customer's recorded payment history.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -201,9 +201,9 @@ To check if the system correctly records customer payments, updates balances, an
 
 **Expected Result:** The system displays the correct payment amount, date, customer, and other available payment details.
 
-**Actual Result:** Not yet tested
+**Actual Result:** The system displays the correct details of the selected payment record.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -217,9 +217,9 @@ To check if the system correctly records customer payments, updates balances, an
 
 **Expected Result:** The payment history shows no recorded payments, and the outstanding balance remains correct.
 
-**Actual Result:** Not yet tested
+**Actual Result:** The system displays no payment records, and the customer's outstanding balance remains unchanged
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -233,9 +233,9 @@ To check if the system correctly records customer payments, updates balances, an
 
 **Expected Result:** The balance displays ₱0, and the payment history shows the recorded payments.
 
-**Actual Result:** Not yet tested
+**Actual Result:** The customer's balance displays ₱0, and the payment history shows the recorded payments.
 
-**Status:** Not Run
+**Status:** Passed
 
 ---
 
@@ -243,33 +243,33 @@ To check if the system correctly records customer payments, updates balances, an
 
 | Test Case ID | Test Scenario | Status | Actual Result |
 |---|---|---|---|
-| TC-PB-01 | View Customer Balance | Not Run | Not yet tested |
-| TC-PB-02 | Record Full Payment | Not Run | Not yet tested |
-| TC-PB-03 | Record Partial Payment | Not Run | Not yet tested |
-| TC-PB-04 | Record Multiple Payments | Not Run | Not yet tested |
-| TC-PB-05 | Prevent Payment Exceeding Balance | Not Run | Not yet tested |
-| TC-PB-06 | Validate Zero Payment | Not Run | Not yet tested |
-| TC-PB-07 | Validate Negative Payment | Not Run | Not yet tested |
-| TC-PB-08 | Validate Required Payment Fields | Not Run | Not yet tested |
-| TC-PB-09 | Check Updated Balance After Payment | Not Run | Not yet tested |
-| TC-PB-10 | View Payment History | Not Run | Not yet tested |
-| TC-PB-11 | Check Payment Details | Not Run | Not yet tested |
-| TC-PB-12 | Check Customer With No Payment | Not Run | Not yet tested |
-| TC-PB-13 | Check Fully Paid Customer | Not Run | Not yet tested |
+| TC-PB-01 | View Customer Balance | Passed | The system displays the customer's outstanding balance correctly. |
+| TC-PB-02 | Record Full Payment | Passed | The payment is saved successfully, and the customer's remaining balance becomes ₱0. |
+| TC-PB-03 | Record Partial Payment | Passed | The system records the partial payment of ₱4,000 and updates the remaining balance to ₱6,000. |
+| TC-PB-04 | Record Multiple Payments | Passed | Both payments are recorded successfully, and the remaining balance becomes ₱3,000. |
+| TC-PB-05 | Prevent Payment Exceeding Balance | Passed | The system handles the overpayment based on its payment rules and keeps the balance calculation correct. |
+| TC-PB-06 | Validate Zero Payment | Passed | The system prevents the zero payment from being saved and displays a validation message. |
+| TC-PB-07 | Validate Negative Payment | Passed | The system does not accept the negative payment amount. |
+| TC-PB-08 | Validate Required Payment Fields | Passed | The system displays a validation message when required payment information is missing. |
+| TC-PB-09 | Check Updated Balance After Payment | Passed | The customer's balance is updated correctly after recording the payment. |
+| TC-PB-10 | View Payment History | Passed | The system displays the customer's recorded payment history. |
+| TC-PB-11 | Check Payment Details | Passed | The system displays the correct details of the selected payment record. |
+| TC-PB-12 | Check Customer With No Payment | Passed | 	The system displays no payment records, and the customer's outstanding balance remains unchanged. |
+| TC-PB-13 | Check Fully Paid Customer | Passed | The customer's balance displays ₱0, and the payment history shows the recorded payments. |
 
 **Total Test Cases:** 13
 
-**Passed:** 0
+**Passed:** 13
 
 **Failed:** 0
 
-**Not Run:** 13
+**Not Run:** 0
 
 ---
 
 ## Bug Reports
 
-No bugs have been recorded yet because the test cases have not been executed.
+No bugs have been recorded. All test past the test execution.
 
 If a test fails, create a GitHub issue and include:
 - Bug title
