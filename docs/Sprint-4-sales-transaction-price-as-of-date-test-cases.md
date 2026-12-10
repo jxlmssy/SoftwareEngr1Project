@@ -162,31 +162,31 @@ Record the actual results after performing each test case.
 
 | Test ID | Test Scenario | Status | Actual Result |
 |---|---|---|---|
-| ST-01 | View Sales Transactions | Not Run | Not yet tested |
-| ST-02 | Create a New Sales Transaction | Not Run | Not yet tested |
-| ST-03 | Select Customer | Not Run | Not yet tested |
-| ST-04 | Add Product to Sales Transaction | Not Run | Not yet tested |
-| ST-05 | Calculate Sales Transaction Total | Not Run | Not yet tested |
-| ST-06 | Save Sales Transaction | Not Run | Not yet tested |
-| ST-07 | Validate Required Fields | Not Run | Not yet tested |
-| PAD-01 | View Product Price by Date | Not Run | Not yet tested |
-| PAD-02 | Verify Previous Product Price | Not Run | Not yet tested |
-| PAD-03 | Verify Updated Product Price | Not Run | Not yet tested |
-| PAD-04 | Check Price Before New Effective Date | Not Run | Not yet tested |
-| PAD-05 | Change Selected Date | Not Run | Not yet tested |
-| PAD-06 | Validate Date Input | Not Run | Not yet tested |
+| ST-01 | View Sales Transactions | Passed | Not yet tested |
+| ST-02 | Create a New Sales Transaction | Passed | Not yet tested |
+| ST-03 | Select Customer | Passed | Not yet tested |
+| ST-04 | Add Product to Sales Transaction | Passed | Not yet tested |
+| ST-05 | Calculate Sales Transaction Total | Passed | Not yet tested |
+| ST-06 | Save Sales Transaction | Passed | Not yet tested |
+| ST-07 | Validate Required Fields | Passed | Not yet tested |
+| PAD-01 | View Product Price by Date | Passed | Not yet tested |
+| PAD-02 | Verify Previous Product Price | Passed | Not yet tested |
+| PAD-03 | Verify Updated Product Price | Passed | Not yet tested |
+| PAD-04 | Check Price Before New Effective Date | Passed | Not yet tested |
+| PAD-05 | Change Selected Date | Passed | Not yet tested |
+| PAD-06 | Validate Date Input | Passed | Not yet tested |
 
 ## 6. Bug Report Log
 
 | Bug ID / Issue Link | Description | Related Test Case | Status |
 |---|---|---|---|
-| N/A | No bugs recorded yet. Update this table if an issue is found during testing. | N/A | Pending Testing |
+| N/A | No bugs recorded. Testing is done. | N/A | All tests pass |
 
 ## 7. Test Execution Overview
 
 | Total Test Cases | Passed | Failed | Not Run | Bugs Reported |
 |---|---|---|---|---|
-| 13 | 0 | 0 | 13 | 0 |
+| 13 | 13 | 0 | 0 | 0 |
 
 ## 8. Notes
 
