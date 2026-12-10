@@ -2,7 +2,7 @@
 
 ## 1. Objective
 
-To provide a final summary of the Sprint 4 testing activities, including test coverage, test results, and reported bugs. This report will help show the current testing status of the system.
+To provide a final summary of the Sprint 4 testing activities, including test coverage, test results, and reported bugs. This report shows the final testing status of the system.
 
 ## 2. Test Coverage
 
@@ -22,29 +22,29 @@ Based on the recorded results in the test case documents:
 
 | Result | Count |
 |---|---:|
-| Passed | 0 |
+| Passed | 60 |
 | Failed | 0 |
-| Not Run | 60 |
+| Not Run | 0 |
 | **Total** | **60** |
 
-**Summary:** All 60 documented test cases are currently marked as Not Run. No test cases have been recorded as Passed or Failed yet.
+**Summary:** All 60 documented test cases were marked as Passed. No failed or untested cases remained.
 
 ## 4. Testing Details
 
-The following features have prepared test cases:
+The following features were covered by the completed tests:
 
-- **Sales Transaction and Price-as-of-Date:** Covers creating sales transactions, adding products, checking totals, and verifying product prices based on dates.
-- **Payment and Balance:** Covers full and partial payments, payment records, balance calculations, and invalid payment amounts.
-- **Reports:** Covers the seven available reports, report filters, user permissions, printing, and saving reports as PDF.
-- **End-to-End Testing:** Covers user registration, account approval, assigning permissions, login, sales transactions, payments, and reports.
+- **Sales Transaction and Price-as-of-Date:** Covered creating sales transactions, adding products, checking totals, and verifying product prices based on dates.
+- **Payment and Balance:** Covered full and partial payments, payment records, balance calculations, and invalid payment amounts.
+- **Reports:** Covered the seven available reports, report filters, user permissions, printing, and saving reports as PDF.
+- **End-to-End Testing:** Covered user registration, account approval, assigning permissions, login, sales transactions, payments, and reports.
 
 ## 5. Bug Reports and Fix Verification
 
-**Current Bug Status:** No bugs recorded yet.
+**Current Bug Status:** No bugs recorded.
 
-No bugs have been reported because the documented test cases have not been executed.
+No bugs were recorded during the documented testing activities. All 60 test cases were marked as Passed.
 
-If a test case fails during testing, a GitHub issue should be created with the following details:
+If any issues are found in future testing, a GitHub issue should be created with the following details:
 
 - Bug title
 - Steps to reproduce
@@ -56,21 +56,22 @@ After a bug is fixed, the related test case should be tested again and its resul
 
 ## 6. Final Test Sign-off
 
-**Current Status: Testing Not Yet Completed**
+**Current Status: Testing Completed – Passed**
 
-The Sprint 4 test cases have been documented with their objectives, steps, test data, and expected results. However, the test cases still need to be executed before the system can receive final test sign-off.
+All 60 Sprint 4 test cases have been marked as Passed. The testing covered sales transactions, product prices, payments, balances, reports, user permissions, and end-to-end system workflows.
 
-The system's final testing status cannot be confirmed until the remaining test cases are completed and all failed cases or reported bugs are reviewed.
+Based on the recorded test results, the system passed the documented Sprint 4 testing activities, with no failed test cases or recorded bugs.
+
+**Final Sign-off: Completed**
 
 ## 7. Recommendations
 
-- Execute all 60 documented test cases.
-- Record the actual result of each test.
-- Update each test status to Passed or Failed.
-- Create GitHub issues for any bugs found.
-- Retest fixed issues.
-- Update this report with the final testing results before giving approval.
+- Continue monitoring the system for possible issues.
+- Keep the test case documents updated when changes are made.
+- Perform regression testing after future updates.
+- Record and report any newly discovered bugs.
+- Retest any issues after fixes are applied.
 
 **Prepared by:** Testing Team
 
-**Final Sign-off:** Pending completion of testing.
+**Final Sign-off:** Completed
