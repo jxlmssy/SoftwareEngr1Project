@@ -162,19 +162,19 @@ Record the actual results after performing each test case.
 
 | Test ID | Test Scenario | Status | Actual Result |
 |---|---|---|---|
-| ST-01 | View Sales Transactions | Passed | Not yet tested |
-| ST-02 | Create a New Sales Transaction | Passed | Not yet tested |
-| ST-03 | Select Customer | Passed | Not yet tested |
-| ST-04 | Add Product to Sales Transaction | Passed | Not yet tested |
-| ST-05 | Calculate Sales Transaction Total | Passed | Not yet tested |
-| ST-06 | Save Sales Transaction | Passed | Not yet tested |
-| ST-07 | Validate Required Fields | Passed | Not yet tested |
-| PAD-01 | View Product Price by Date | Passed | Not yet tested |
-| PAD-02 | Verify Previous Product Price | Passed | Not yet tested |
-| PAD-03 | Verify Updated Product Price | Passed | Not yet tested |
-| PAD-04 | Check Price Before New Effective Date | Passed | Not yet tested |
-| PAD-05 | Change Selected Date | Passed | Not yet tested |
-| PAD-06 | Validate Date Input | Passed | Not yet tested |
+| ST-01 | View Sales Transactions | Passed | The system displays the existing sales transaction records correctly. |
+| ST-02 | Create a New Sales Transaction | Passed | The new sales transaction is saved successfully and appears in the transaction list. |
+| ST-03 | Select Customer | Passed | The selected customer is displayed correctly in the transaction form. |
+| ST-04 | Add Product to Sales Transaction | Passed | The selected product and entered quantity are added to the transaction successfully. |
+| ST-05 | Calculate Sales Transaction Total | Passed | The system calculates the sales total based on the product price and quantity. |
+| ST-06 | Save Sales Transaction | Passed | The transaction is saved successfully and the correct details are displayed in the transaction list. |
+| ST-07 | Validate Required Fields | Passed | The system prevents saving when required fields are empty and displays a validation message. |
+| PAD-01 | View Product Price by Date | Passed | The system displays the product price based on the selected date. |
+| PAD-02 | Verify Previous Product Price | Passed | The system displays the previous product price based on the selected effective date. |
+| PAD-03 | Verify Updated Product Price | Passed | The system displays the updated product price when the selected date matches its effective date. |
+| PAD-04 | Check Price Before New Effective Date | Passed | 	The system displays the previous price when the selected date is before the new price's effective date. |
+| PAD-05 | Change Selected Date | Passed | The displayed product price changes when a different date is selected. |
+| PAD-06 | Validate Date Input | Passed | The system displays a validation message when the date is blank or invalid. |
 
 ## 6. Bug Report Log
 
