@@ -19,9 +19,26 @@ app.use(express.static(path.join(__dirname, '..', 'ui-ux')));
 // Supabase client options: this is a server, so don't store or auto-refresh sessions
 const opts = { auth: { autoRefreshToken: false, persistSession: false } };
  
+// Remembers who made the current request (set in requireAuth) so every database
+// call made while handling it can say who is acting.
+const { AsyncLocalStorage } = require("async_hooks");
+const requestActor = new AsyncLocalStorage();
+
+// Adds an "x-audit-user" header with the signed-in user's email to database calls.
+// The audit trigger reads it for audit_log.action_by; without it, every change made
+// through the service role key would be logged as "system".
+function fetchWithAuditUser(url, init = {}) {
+    const actor = requestActor.getStore();
+    if (!actor) return fetch(url, init);
+    const headers = new Headers(init.headers);
+    headers.set("x-audit-user", actor);
+    return fetch(url, { ...init, headers });
+}
+
 // "admin" client uses the SERVICE ROLE key: full access, bypasses row-level
 // security. Used for database queries and auth admin operations. Never expose it to the browser.
-const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, opts);
+const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY,
+    { ...opts, global: { fetch: fetchWithAuditUser } });
  
 // "authClient" uses the public/publishable key: used for user-facing auth
 // actions such as signing in, refreshing sessions and sending reset emails.
@@ -81,7 +98,8 @@ async function requireAuth(req, res, next) {
     req.token = token;
     req.user = data.user;
     req.profile = result.profile;
-    next();
+    // Everything after this (other checks and the route itself) runs as this user
+    requestActor.run(result.profile.email || data.user.email || data.user.id, next);
 }
 
 // Blocks access until the user has replaced their temporary password
