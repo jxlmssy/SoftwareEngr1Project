@@ -382,6 +382,67 @@ app.post("/api/logout", async (req, res) => {
     if (token) await admin.auth.admin.signOut(token, "global").catch(() => {});
     res.json({ message: "Logged out." });
 });
+
+// GOOGLE SIGN-IN (Supabase OAuth)
+// Step 1: send the browser to Supabase's Google sign-in page. Supabase sends it
+// back to redirect_to with the session tokens in the URL hash.
+// redirect_to must be listed under Supabase Auth > URL Configuration > Redirect URLs.
+app.get("/api/auth/google", async (req, res) => {
+    let redirectTo;
+    try {
+        const url = new URL(String(req.query.redirect_to || ""));
+        if (!["http:", "https:"].includes(url.protocol)) throw new Error("bad protocol");
+        redirectTo = url.origin + "/";
+    } catch (_) {
+        return res.status(400).json({ error: "A valid redirect_to URL is required." });
+    }
+
+    const { data, error } = await authClient.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo, skipBrowserRedirect: true, queryParams: { prompt: "select_account" } }
+    });
+    if (error || !data.url) {
+        console.error("Google sign-in error:", error);
+        return res.status(502).json({ error: "Google sign-in is not available right now." });
+    }
+    res.redirect(data.url);
+});
+
+// Step 2: the front-end posts the tokens it got back from Google sign-in. They are
+// verified, and the account goes through the same checks as a password login
+// (new Google accounts start as pending until an admin approves them).
+app.post("/api/auth/google/session", async (req, res) => {
+    const { access_token, refresh_token } = req.body;
+    if (!access_token || !refresh_token) return res.status(400).json({ error: "Google sign-in did not return a session." });
+
+    try {
+        const { data: authData, error: authError } = await admin.auth.getUser(access_token);
+        if (authError || !authData.user) return res.status(401).json({ error: "Google sign-in failed. Please try again." });
+
+        const result = await loadAllowedProfile(authData.user.id);
+        if (result.error) {
+            await admin.auth.admin.signOut(access_token, "global").catch(() => {});
+            return res.status(result.status).json({ error: result.error });
+        }
+
+        const permissions = await allowedRights(authData.user);
+        res.json({
+            access_token,
+            refresh_token,
+            must_change_password: result.profile.must_change_password,
+            user: {
+                id: result.profile.id,
+                email: result.profile.email,
+                role: result.profile.role,
+                modules: allowedModules(authData.user),
+                permissions
+            }
+        });
+    } catch (err) {
+        console.error("Google session error:", err);
+        res.status(500).json({ error: "Server error during Google sign-in." });
+    }
+});
  
 // ---------------------------------------------------------------------
 // PASSWORD RESET FLOW (3 steps)

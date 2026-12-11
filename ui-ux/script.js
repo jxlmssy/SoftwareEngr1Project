@@ -3901,9 +3901,13 @@ document.getElementById("priceActionModal").addEventListener("click", event => {
     authModalOverlay.addEventListener("click", e => { if (e.target === authModalOverlay) closeModalBtn.click(); });
     document.addEventListener("keydown", e => { if (e.key === "Escape") closeModalBtn.click(); });
 
-    // "Google" buttons are placeholders: they go straight to the dashboard as a demo user (no real auth)
-    document.getElementById("googleBtnSignIn").addEventListener("click", () => navigateToDashboard("Google User", "user"));
-    document.getElementById("googleBtnRegister").addEventListener("click", () => navigateToDashboard("Google User", "user"));
+    // "Continue with Google": the server sends the browser to Google (via Supabase),
+    // which returns to this page with the session in the URL hash (see finishGoogleSignIn).
+    function startGoogleSignIn() {
+        window.location.href = API + "/auth/google?redirect_to=" + encodeURIComponent(window.location.origin + "/");
+    }
+    document.getElementById("googleBtnSignIn").addEventListener("click", startGoogleSignIn);
+    document.getElementById("googleBtnRegister").addEventListener("click", startGoogleSignIn);
     // Collapse / expand the dashboard sidebar
     document.getElementById("sidebarToggleBtn").addEventListener("click", () => dashboardView.querySelector(".dash-sidebar").classList.toggle("collapsed"));
 
@@ -5311,10 +5315,52 @@ async function openRightsModal(userId, userName) {
         revenueYear = null;
     }
 
+    // GOOGLE SIGN-IN RETURN
+    // After Google sign-in, Supabase redirects back with #access_token=...&refresh_token=...
+    // (or #error=...). The server checks the account (pending/blocked/etc.) before we
+    // store the session. Returns true if the URL held a Google sign-in result.
+    async function finishGoogleSignIn() {
+        const params = new URLSearchParams(window.location.hash.slice(1));
+        if (!params.has("access_token") && !params.has("error")) return false;
+        history.replaceState(null, "", window.location.pathname + window.location.search); // hide tokens from the URL
+
+        const msg = document.getElementById("signInMessage");
+        const showError = text => {
+            openModal(signInScreen);
+            msg.textContent = text;
+            msg.className = "form-message error";
+        };
+
+        if (params.has("error")) {
+            showError(params.get("error_description") || "Google sign-in was cancelled or failed.");
+            return true;
+        }
+
+        try {
+            const r = await post("/auth/google/session", {
+                access_token: params.get("access_token"),
+                refresh_token: params.get("refresh_token")
+            });
+            if (!r.ok) {
+                clearSession();
+                showError(r.data.error || "Google sign-in failed.");
+                return true;
+            }
+            saveSession(r.data);
+            if (r.data.must_change_password) { showFirstLoginPassword(); return true; }
+            await navigateToDashboard(displayName(r.data.user), r.data.user.role, r.data.user);
+        } catch (err) {
+            console.error("Google sign-in error:", err);
+            showError("Unable to connect to the server.");
+        }
+        return true;
+    }
+
     // SESSION RESTORE (runs on page load)
     // If a token already exists in sessionStorage (e.g. page refresh),
     // fetch the user and skip the login screen. Invalid session -> cleared.
     (async function restoreSession() {
+        if (await finishGoogleSignIn()) return;
         if (!sessionStorage.getItem("access_token")) return;
         try {
             const me = await fetchMe();
